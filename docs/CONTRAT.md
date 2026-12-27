@@ -8,16 +8,13 @@ Le code à copier dans chaque appli est `app/src/main/java/io/github/burnout293/
 
 ## Qui a le droit
 
-Une autorisation de niveau signature, `io.github.burnout293.CORE`. **Les cinq applis la déclarent et la demandent**,
-pour que l'ordre d'installation ne compte pas :
+Les applis signées avec la même clé, et elles seules. Aucune autorisation à déclarer : Android peut retirer une autorisation
+« signature » à toutes les applis quand celle qui l'a apportée est désinstallée.
 
-```xml
-<permission android:name="io.github.burnout293.CORE" android:protectionLevel="signature" />
-<uses-permission android:name="io.github.burnout293.CORE" />
-```
-
-Chaque fournisseur porte `android:permission="io.github.burnout293.CORE"` et vérifie en plus l'appelant dans son code.
-Une version d'essai signée avec une autre clé ne peut pas cohabiter avec une version signée : désinstaller avant.
+- Les fournisseurs sont exportés, sans autorisation. `call()` vérifie d'abord l'appelant (`AppLink.family`, même signature)
+  et lève `SecurityException` sinon.
+- `query`, `insert`, `update`, `delete` et `openFile` ne donnent jamais rien.
+- Android 11 et suivants : chaque appli déclare `<queries><package android:name="io.github.burnout293.core" /></queries>`.
 
 ## Ce que Core demande à une appli
 
@@ -36,23 +33,27 @@ Fournisseur `<paquet>.core`, méthode `call()`. Toute réponse porte `ok` (bool�
 - `may_install` reprend le tableau « Attendre que » de `MISES-A-JOUR.md`. L'écran éteint est vérifié par Core.
 - `crashes` : les cinq derniers plantages, `[{"time":0,"version":"","android":0,"trace":""}]`. Aucun contenu personnel
   dans `status` : ni titre, ni nom de fichier, ni adresse, ni nom de Wi-Fi. Le rapport est fait pour être copié ailleurs.
+  Les messages d'erreur ne sont jamais gardés, seulement les noms de classe et les lignes de pile, causes comprises.
+- `restore` : tout lire, vérifier, puis remplacer d'un coup. Core demande l'accord de l'utilisateur avant.
+- `export` et `restore` : 16 Mo au plus, refusé au-delà des deux côtés.
 - `export` : le même texte que la sauvegarde de l'appli. **Jamais** de mot de passe, de clé ni de jeton.
 
 ## Ce qu'une appli demande à Core
 
-Fournisseur `io.github.burnout293.core.hub`, méthode `call()`. Core absente ou muette : l'appli continue seule.
+Fournisseur `io.github.burnout293.core.hub`, méthode `call()`. Core absente : l'appli continue seule.
 
 | Méthode | Réponse |
 |---|---|
 | `relay` | `on` : Core s'occupe des mises à jour de l'appli qui appelle |
 | `style` | `on` : suivre Core ; `style` : `GLASS`, `INK` ou `WALLPAPER` ; `color` (entier, facultatif) : couleur à utiliser à la place de celle du fond d'écran |
 
+- **Attente** : 4 s au plus, hors du fil principal. Sans réponse, le dernier état connu reste vrai (`Hub.relayed`, `Hub.looked`,
+  lisibles tout de suite). Core désinstallée ou désactivée : il est oublié, l'appli reprend seule.
 - **Relais** : demander au démarrage et avant chaque recherche. Si `on` est vrai, ne rien chercher, annoncer ni installer.
   Réglages > Mises à jour montre alors « Sindry Core s'occupe des mises à jour » et un bouton qui ouvre Core.
   Le réglage de l'appli est gardé pour le jour où Core s'en va.
 - **Style** : demander au démarrage, puis à chaque signal sur `content://io.github.burnout293.core.hub/style`.
   Si `on` est vrai, la section Apparence renvoie à Core. Le choix propre à l'appli est gardé.
-- Android 11 et suivants : déclarer `<queries><package android:name="io.github.burnout293.core" /></queries>`.
 
 ## Par appli
 
@@ -60,7 +61,7 @@ Fournisseur `io.github.burnout293.core.hub`, méthode `call()`. Core absente ou 
 |---|---|
 | Launcher | `export` et `restore` existent (`ConfigStore`). Édition légère : même contrat |
 | News | `export` et `restore` existent (`Store`), sans la clé d'IA |
-| Wallpapers | pas de sauvegarde trouvée dans le code : réglages, favoris et playlists ; pas les vidéos |
+| Wallpapers | `GuardWork` continue sous le relais (`MY_PACKAGE_REPLACED`). Core l'installe après les autres et attend 12 s avant sa propre mise à jour. Pas de sauvegarde trouvée dans le code : réglages, favoris et playlists ; pas les vidéos |
 | Explorer | pas de sauvegarde trouvée dans le code : accueil, raccourcis, préférences ; pas les mots de passe ni les comptes |
 
 ## Le fichier de sauvegarde

@@ -2,7 +2,6 @@ package io.github.burnout293.core
 
 import android.content.ContentProvider
 import android.content.ContentValues
-import android.content.pm.PackageManager
 import android.database.Cursor
 import android.net.Uri
 import android.os.Bundle
@@ -13,7 +12,7 @@ import io.github.burnout293.core.link.AppLink
 class HubProvider : ContentProvider() {
     override fun call(method: String, arg: String?, extras: Bundle?): Bundle {
         val context = context!!
-        if (context.checkCallingOrSelfPermission(AppLink.PERMISSION) != PackageManager.PERMISSION_GRANTED) throw SecurityException("Not an app of the family")
+        if (!AppLink.family(context)) throw SecurityException("Not an app of the family")
         val config = (context.applicationContext as CoreApp).store.config.value
         val answer = Bundle().apply { putBoolean("ok", true) }
         when (method) {

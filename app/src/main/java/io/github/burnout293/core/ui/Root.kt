@@ -77,6 +77,13 @@ fun Root(activity: MainActivity, app: CoreApp) {
             BoxWithConstraints(Modifier.fillMaxSize().background(if (config.style == LookStyle.GLASS) look.veil else look.page)) {
                 val height = maxHeight
                 val kept = rememberSaveableStateHolder()
+                var before by remember { mutableStateOf(emptyList<Screen>()) }
+                val open = shell.screens.toList()
+                // A page that was closed starts afresh the next time.
+                LaunchedEffect(open) {
+                    (before - open.toSet()).forEach { kept.removeState(it.toString()) }
+                    before = open
+                }
                 AnimatedContent(
                     shell.screen,
                     transitionSpec = { (fadeIn(tween(160)) + slideInVertically(tween(180)) { it / 24 }) togetherWith fadeOut(tween(120)) },
@@ -87,8 +94,9 @@ fun Root(activity: MainActivity, app: CoreApp) {
                         when (screen) {
                             Screen.Apps -> AppsPage(runner)
                             is Screen.App -> AppPage(screen.member, runner)
-                            Screen.Settings -> Opaque { SettingsPage(activity, runner) }
-                            Screen.Diagnostic -> Opaque { DiagnosticPage(runner) }
+                            Screen.Settings -> Opaque { SettingsPage(activity) }
+                            Screen.Search -> Opaque { SearchPage() }
+                            is Screen.Page -> Opaque { TopicPage(screen.topic, screen.part, activity, runner) }
                         }
                     }
                 }
@@ -138,6 +146,7 @@ private fun Sheets(height: Dp, activity: MainActivity, runner: Runner) {
                     Sheet.Welcome -> WelcomeSheet(activity, runner)
                     Sheet.Agree -> AgreeSheet(runner)
                     is Sheet.Edition -> EditionSheet(sheet.member, runner)
+                    is Sheet.Restore -> RestoreSheet(sheet.backup, runner)
                     null -> Unit
                 }
             }

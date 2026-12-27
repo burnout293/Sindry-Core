@@ -5,6 +5,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import io.github.burnout293.core.data.Backup
 import io.github.burnout293.core.data.Member
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -16,7 +17,10 @@ sealed interface Screen {
     data object Apps : Screen
     data class App(val member: Member) : Screen
     data object Settings : Screen
-    data object Diagnostic : Screen
+    data object Search : Screen
+
+    /** One page of the settings. [part]: where the search leads. */
+    data class Page(val topic: Topic, val part: String? = null) : Screen
 }
 
 /** Panels that rise from the bottom of the screen. */
@@ -28,6 +32,9 @@ sealed interface Sheet {
 
     /** Which file, for an app that exists in two editions. */
     data class Edition(val member: Member) : Sheet
+
+    /** Before the settings of the apps are replaced. */
+    data class Restore(val backup: Backup) : Sheet
 }
 
 /** Where one is in the app, and what it says. */
@@ -44,6 +51,12 @@ class Shell(private val scope: CoroutineScope) {
     fun go(next: Screen) {
         sheets.clear()
         if (screen != next) screens.add(next)
+    }
+
+    /** From the search to a page, straight above the list: going back must not cross the search again. */
+    fun open(found: Found) {
+        while (screens.size > 1 && screen != Screen.Settings) screens.removeAt(screens.lastIndex)
+        go(Screen.Page(found.topic, found.part))
     }
 
     fun home() {

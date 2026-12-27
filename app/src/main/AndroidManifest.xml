@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <!-- Reads the versions of the apps on GitHub, and downloads them. -->
     <uses-permission android:name="android.permission.INTERNET" />
@@ -9,12 +10,6 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
-
-    <!-- Only the apps signed with the same key speak together: see docs/CONTRAT.md. -->
-    <permission
-        android:name="io.github.burnout293.CORE"
-        android:protectionLevel="signature" />
-    <uses-permission android:name="io.github.burnout293.CORE" />
 
     <queries>
         <package android:name="io.github.burnout293.launcher" />
@@ -51,18 +46,18 @@
             </intent-filter>
         </activity>
 
-        <!-- What the other apps ask Core. -->
+        <!-- What the other apps ask Core. Open to all, but only the apps signed with the same key get an answer: see docs/CONTRAT.md. -->
         <provider
             android:name=".HubProvider"
             android:authorities="${applicationId}.hub"
             android:exported="true"
-            android:permission="io.github.burnout293.CORE" />
+            tools:ignore="ExportedContentProvider" />
         <!-- What Core asks each app, itself included. -->
         <provider
             android:name=".CoreLink"
             android:authorities="${applicationId}.core"
             android:exported="true"
-            android:permission="io.github.burnout293.CORE" />
+            tools:ignore="ExportedContentProvider" />
 
         <service
             android:name=".update.FleetWork"

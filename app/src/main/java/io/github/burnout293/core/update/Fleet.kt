@@ -27,6 +27,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -106,6 +107,9 @@ class Fleet(
     private val _state = MutableStateFlow(FleetState(checked = notes.getLong("checked", 0)))
     val state: StateFlow<FleetState> = _state.asStateFlow()
 
+    /** Between the update of Wallpapers and the one of Core. */
+    internal var rest = 12_000L
+
     /** A screen of Core is shown. */
     var visible = false
 
@@ -176,13 +180,15 @@ class Fleet(
         tell()
     }
 
+    private val used get() = visible || context.getSystemService(PowerManager::class.java).isInteractive
+
     /** Installs what needs nobody, when nobody is using the phone. */
     private suspend fun alone() {
         val ready = state.value.late.filter { state.value.ship(it).silent && notes.getString("refused-${it.id}", null) != state.value.next(it)?.second?.toString() }
         if (ready.isEmpty()) return
         // Downloading does not wait: only closing an app does.
         ready.forEach { member -> installing.withLock { fetch(member, state.value.next(member) ?: return@withLock) } }
-        if (visible || context.getSystemService(PowerManager::class.java).isInteractive) return later()
+        if (used) return later()
         // An app that cannot say what it is doing is not closed behind the user's back.
         val free = ready.filter { links.mayInstall(it) is Links.Answer.Yes }
         if (free.size < ready.size) later()
@@ -263,10 +269,17 @@ class Fleet(
     }
 
     private suspend fun install(members: List<Member>, way: Way, light: Boolean? = null) {
-        val mine = members.filter { state.value.ship(it).step == Step.NONE }
+        val mine = members.filter { state.value.ship(it).step == Step.NONE }.sortedBy { if (it == Member.CORE) 2 else if (it == Member.WALLPAPERS) 1 else 0 }
         mine.forEach { member -> change(member) { it.copy(step = Step.QUEUED, message = null) } }
         try {
             mine.forEach { member ->
+                // Android gives an animated wallpaper ten seconds to come back: nothing else then.
+                if (member == Member.CORE && Member.WALLPAPERS in mine) delay(rest)
+                // The phone is used again: the rest can wait.
+                if (way == Way.ALONE && used) {
+                    later()
+                    return
+                }
                 installing.withLock {
                     val next = state.value.next(member, light ?: state.value.ship(member).light) ?: return@withLock
                     // One app alone is a clear order; "all" does not cut what another app is doing.

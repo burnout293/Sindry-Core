@@ -16,8 +16,8 @@ L'appli qui réunit toutes les autres applis Sindry pour Android. Nom, idée et 
 
 ## Contraintes
 - Une appli ne peut pas transmettre ses autorisations à une autre. Shizuku ou le root le permettraient pour une partie d'entre elles.
-- Toutes les applis ont la même clé de signature : elles peuvent se parler par une autorisation de niveau « signature »,
-  invisible pour l'utilisateur et fermée aux autres applis.
+- Toutes les applis ont la même clé de signature : elles vérifient la signature de celle qui leur parle, sans autorisation à
+  déclarer (voir `CONTRAT.md`).
 - Installation silencieuse : Android ne l'accepte que pour une appli que Core a elle-même installée. La première mise à jour
   faite par Core demandera donc une confirmation par appli. À vérifier sur émulateur avant de l'écrire dans l'appli.
 - Launcher : deux éditions (complète et `-legere`), ne jamais passer de l'une à l'autre sans le demander.
@@ -29,6 +29,7 @@ L'appli qui réunit toutes les autres applis Sindry pour Android. Nom, idée et 
   à jour, diagnostic, sauvegarde et style communs. Une petite version de chaque appli est nécessaire : voir `CONTRAT.md`.
 - Maquette validée. Nom de la tuile : « MàJ Sindry ».
 - Vérification des développeurs par Google : « Voir plus tard » (voir `INSTALLATION-ANDROID.md`).
+- Réglages : option A, voir `REGLAGES.md`.
 - L'accès avancé reste pour plus tard, après un nouveau cadrage.
 
 ## Avant de coder

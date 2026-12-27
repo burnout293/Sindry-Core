@@ -108,7 +108,7 @@ class FleetTest {
         server.start()
         jobs.cancelAll()
         packages.setCanRequestPackageInstalls(true)
-        shadowOf(app).grantPermissions(AppLink.PERMISSION, Manifest.permission.POST_NOTIFICATIONS)
+        shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
         packages.installPackage(info(Member.CORE, "0.1.0", 1))
         PretendLink.doing = null
         store = Store(app)
@@ -169,6 +169,13 @@ class FleetTest {
     private fun ship(member: Member) = fleet.state.value.ship(member)
     private fun session() = app.packageManager.packageInstaller.mySessions.single()
 
+    /** Robolectric keeps them in a map that Core may be filling from another thread: then, one looks again. */
+    private fun sessions() = try {
+        app.packageManager.packageInstaller.mySessions
+    } catch (_: RuntimeException) {
+        emptyList()
+    }
+
     /** Android answers once it was given the file, never before. Read without opening the session: that would replace the one of Core. */
     private fun given(id: Int): Boolean {
         fun Class<*>.read(name: String, from: Any): Any? = getDeclaredField(name).apply { isAccessible = true }.get(from)
@@ -184,7 +191,7 @@ class FleetTest {
 
     /** Android's answer, with the new version in place when it is good. */
     private fun settle(member: Member, status: Int = PackageInstaller.STATUS_SUCCESS) {
-        wait { ship(member).step == Step.INSTALLING && app.packageManager.packageInstaller.mySessions.any { it.appPackageName == member.pkg && given(it.sessionId) } }
+        wait { ship(member).step == Step.INSTALLING && sessions().any { it.appPackageName == member.pkg && given(it.sessionId) } }
         val id = app.packageManager.packageInstaller.mySessions.last { it.appPackageName == member.pkg }.sessionId
         if (status == PackageInstaller.STATUS_SUCCESS) packages.installPackage(info(member, "0.2.0", 2))
         fleet.answered(id, status, null)
@@ -236,8 +243,8 @@ class FleetTest {
         late(Member.NEWS)
         check()
         val all = fleet.installAll()
-        settle(Member.WALLPAPERS)
         settle(Member.NEWS)
+        settle(Member.WALLPAPERS) // Apart, after the others: Android gives it ten seconds to come back.
         all.finish()
         assertTrue(fleet.state.value.late.isEmpty())
         assertFalse(fleet.state.value.busy)
@@ -352,7 +359,7 @@ class FleetTest {
         late(Member.NEWS)
         check()
         val one = fleet.installNow(Member.NEWS)
-        wait { ship(Member.NEWS).step == Step.INSTALLING && app.packageManager.packageInstaller.mySessions.any { given(it.sessionId) } }
+        wait { ship(Member.NEWS).step == Step.INSTALLING && sessions().any { given(it.sessionId) } }
         fleet.visible = true
         fleet.answered(session().sessionId, PackageInstaller.STATUS_PENDING_USER_ACTION, Intent("confirm"))
         assertEquals(Step.WAITING, ship(Member.NEWS).step)
@@ -368,7 +375,7 @@ class FleetTest {
         late(Member.NEWS)
         check()
         fleet.installNow(Member.NEWS)
-        wait { ship(Member.NEWS).step == Step.INSTALLING && app.packageManager.packageInstaller.mySessions.any { given(it.sessionId) } }
+        wait { ship(Member.NEWS).step == Step.INSTALLING && sessions().any { given(it.sessionId) } }
         fleet.answered(session().sessionId, PackageInstaller.STATUS_PENDING_USER_ACTION, Intent("confirm"))
         assertNull(shadowOf(app).nextStartedActivity)
         assertEquals("Sindry News est prête", notices.single().extras.getString("android.title"))
@@ -427,6 +434,25 @@ class FleetTest {
         assertEquals("0.2.0", ship(Member.WALLPAPERS).installed)
         assertEquals("0.1.0", ship(Member.NEWS).installed)
         assertEquals("News 0.2.0", notices.single().extras.getString("android.text"))
+    }
+
+    @Test
+    fun automaticStopsWhenThePhoneIsUsedAgain() {
+        store.edit { it.copy(mode = UpdateMode.AUTO) }
+        late(Member.NEWS, byCore = true)
+        late(Member.WALLPAPERS, byCore = true)
+        speaks(Member.NEWS)
+        speaks(Member.WALLPAPERS)
+        light(false)
+        val work = scope.launch { fleet.work(Fleet.CHECK) }
+        wait { sessions().any { given(it.sessionId) } }
+        light(true)
+        settle(Member.NEWS)
+        work.finish()
+        assertEquals("0.2.0", ship(Member.NEWS).installed)
+        assertEquals("0.1.0", ship(Member.WALLPAPERS).installed)
+        assertFalse(fleet.state.value.busy)
+        assertNotNull(jobs.getPendingJob(Fleet.LATER))
     }
 
     @Test

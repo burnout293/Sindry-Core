@@ -14,6 +14,7 @@ Usage personnel, sans compte ni publicité.
 | **Diagnostic** | l’état et les plantages de chaque appli, avec un rapport à copier |
 | **Sauvegarde** | les réglages de toutes les applis dans un seul fichier, sans mot de passe ni clé |
 | **Apparence** | trois styles, à étendre à toutes les applis si on le veut |
+| **Réglages** | une page par sujet et une recherche, comme dans les autres applis |
 
 Chaque appli reste entière sans Core. Pour les mises à jour en commun, le diagnostic, la sauvegarde et
 l’apparence, il faut une version de l’appli qui suit [le contrat](docs/CONTRAT.md) ; Core dit laquelle ne le fait pas encore.

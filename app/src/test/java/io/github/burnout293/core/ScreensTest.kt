@@ -15,12 +15,17 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
 import androidx.test.core.app.ActivityScenario
+import io.github.burnout293.core.data.Backup
 import io.github.burnout293.core.data.LookStyle
 import io.github.burnout293.core.data.Member
 import io.github.burnout293.core.data.UpdateMode
-import io.github.burnout293.core.link.AppLink
 import io.github.burnout293.core.link.Crashes
+import io.github.burnout293.core.ui.Part
+import io.github.burnout293.core.ui.Topic
+import io.github.burnout293.core.ui.find
+import io.github.burnout293.core.ui.promised
 import java.io.File
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -55,7 +60,6 @@ class ScreensTest {
         there(Member.WALLPAPERS, "0.3.2")
         there(Member.NEWS, "0.4.0")
         shadowOf(app.packageManager).setCanRequestPackageInstalls(allowed)
-        shadowOf(app).grantPermissions(AppLink.PERMISSION)
         val releases = listOf(Member.LAUNCHER to "0.3.0", Member.WALLPAPERS to "0.4.0", Member.NEWS to "0.4.1", Member.EXPLORER to "1.3.0", Member.CORE to "0.1.0").joinToString(",") { (member, version) ->
             fun one(version: String, day: String, notes: String) = """{"version":"$version","day":"$day","notes":"$notes","files":[{"name":"sindry-${member.id}-$version.apk","address":"https://github.com/${member.repository}/releases/download/v$version/a.apk","size":5400000,"sha256":null}]}"""
             """"${member.id}":[${one(version, "2026-12-27", "- Mises à jour depuis GitHub.\\n- Une deuxième nouveauté, **inventée** pour les essais, qui tient sur deux lignes.")},${one("0.0.9", "2026-12-26", "Avant.")}]"""
@@ -140,30 +144,158 @@ class ScreensTest {
         assertTrue(!app.fleet.state.value.busy)
     }
 
-    @Test
-    fun settings() {
-        open()
+    private fun settings(page: String? = null) {
         screen.onNodeWithContentDescription("Réglages").performClick()
+        if (page != null) screen.onNodeWithText(page).performScrollTo().performClick()
+        screen.waitForIdle()
+    }
+
+    private fun back() {
+        screen.onNodeWithContentDescription("Retour").performClick()
+        screen.waitForIdle()
+    }
+
+    @Test
+    fun settingsShowTheirState() {
+        open()
+        settings()
+        screen.onNodeWithText("Prévenir, 2 nouvelles versions").performScrollTo().assertIsDisplayed()
+        shot("5-reglages")
+        screen.onNodeWithText("Mises à jour").performScrollTo().performClick()
         touch("Automatique")
         assertEquals(UpdateMode.AUTO, app.store.config.value.mode)
-        screen.onNodeWithText("Utiliser les données mobiles").assertIsDisplayed()
-        shot("5-reglages")
-        screen.onNodeWithText("Couleurs du fond").performScrollTo().performClick()
+        screen.onNodeWithText("Utiliser les données mobiles").performScrollTo().performClick()
+        assertTrue(app.store.config.value.mobile)
+        shot("8-mises-a-jour")
+        back()
+        screen.onNodeWithText("Automatique, 2 nouvelles versions").assertIsDisplayed()
+        back()
+        screen.onNodeWithText("2 nouvelles versions").assertIsDisplayed()
+    }
+
+    @Test
+    fun look() {
+        open()
+        settings("Apparence")
+        shot("6-apparence")
+        touch("Couleurs du fond")
         screen.onNodeWithContentDescription("Vert").performScrollTo().performClick()
         assertEquals(LookStyle.WALLPAPER, app.store.config.value.style)
         assertEquals(0xFF3FA35B.toInt(), app.store.config.value.color)
         screen.onNodeWithText("Même apparence pour toutes les applis").performScrollTo().performClick()
         assertTrue(app.store.config.value.shared)
-        shot("6-apparence")
+        shot("6-apparence-couleur")
+        back()
+        screen.onNodeWithText("Couleurs du fond, pour toutes les applis").assertIsDisplayed()
+    }
+
+    @Test
+    fun everyPageOpens() {
+        open()
+        settings()
+        Topic.entries.forEach { topic ->
+            screen.onNodeWithText(topic.title).performScrollTo().performClick()
+            screen.waitForIdle()
+            if (topic != Topic.LOOK && topic != Topic.UPDATES && topic != Topic.DIAGNOSTIC) shot("9-${topic.name.lowercase()}")
+            screen.onNodeWithContentDescription("Chercher un réglage").assertIsDisplayed()
+            back()
+        }
+    }
+
+    /** What the search promises must be on the page, whatever is renamed later. */
+    @Test
+    fun theSearchTellsTheTruth() {
+        open()
+        app.store.edit { it.copy(mode = UpdateMode.AUTO, style = LookStyle.WALLPAPER) }
+        settings()
+        Topic.entries.forEach { topic ->
+            screen.onNodeWithText(topic.title).performScrollTo().performClick()
+            screen.waitForIdle()
+            // The title of the page, and the first part, which has none of its own.
+            promised(topic).filter { it.name != topic.title && it.name != Part.MODE }.forEach { one ->
+                val there = screen.onAllNodesWithText(one.name).fetchSemanticsNodes().isNotEmpty() || (one.name == "Copier le rapport" || one.name == "Effacer les plantages" || one.name == "Ajouter la tuile rapide")
+                assertTrue("${topic.title} : ${one.name}", there)
+            }
+            back()
+        }
+    }
+
+    @Test
+    fun searchLeadsToTheRightPlace() {
+        open()
+        settings()
+        screen.onNodeWithText("Chercher un réglage").performClick()
+        screen.onNodeWithContentDescription("Chercher un réglage").performTextInput("licence")
+        screen.waitForIdle()
+        shot("10-recherche")
+        touch("Composants et licences")
+        screen.onNodeWithText("Composants et licences").assertIsDisplayed()
+        back()
+        // Neither the search nor its words come back.
+        screen.onNodeWithText("L’appli").performScrollTo().assertIsDisplayed()
+        screen.onNodeWithText("Chercher un réglage").performScrollTo().performClick()
+        screen.onNodeWithText("Mise en route").assertIsDisplayed()
+        screen.onNodeWithContentDescription("Chercher un réglage").performTextInput("zzz")
+        screen.onNodeWithText("Aucun réglage avec ce mot. Essaie par exemple « wifi », « couleur » ou « tuile ».").assertIsDisplayed()
+    }
+
+    @Test
+    fun searchForgivesAccentsAndHyphens() {
+        assertEquals(Topic.entries.toList(), find("  ").map { it.topic })
+        assertEquals(Topic.UPDATES, find("wifi").first().topic)
+        assertEquals(find("MISES À JOUR"), find("mises a jour"))
+        assertEquals("a page comes first", "Apparence", find("apparence").first().name)
+        assertEquals("Exporter", find("export").first().name)
+        assertTrue(find("zzz").isEmpty())
+    }
+
+    @Test
+    fun largeTextStillFits() {
+        RuntimeEnvironment.setFontScale(2f)
+        open()
+        settings()
+        shot("11-grand-texte")
+        screen.onNodeWithText("À propos").performScrollTo().performClick()
+        screen.onNodeWithText("Page sur GitHub").performScrollTo().performClick()
+        assertEquals("https://github.com/burnout293/Sindry-Core", shadowOf(app).nextStartedActivity.dataString)
+        back()
+        screen.onNodeWithText("Apparence").performScrollTo().performClick()
+        shot("11-grand-texte-apparence")
+    }
+
+    @Test
+    fun askedBeforeReplacing() {
+        Robolectric.buildContentProvider(CoreLink::class.java).create("${app.packageName}.core")
+        open()
+        val file = android.net.Uri.parse("content://files/a.json")
+        val backup = Backup(mapOf(Member.CORE to Backup.Part("0.1.0", "{\"style\":\"INK\"}"), Member.EXPLORER to Backup.Part("1.3.0", "{}")))
+        shadowOf(app.contentResolver).registerInputStream(file, backup.toJson(java.time.LocalDate.of(2026, 12, 27)).byteInputStream())
+        settings("Sauvegarde")
+        touch("Restaurer")
+        answer(file)
+        screen.waitUntil(10_000) { screen.onAllNodesWithText("Remplacer les réglages ?").fetchSemanticsNodes().isNotEmpty() }
+        assertEquals(LookStyle.GLASS, app.store.config.value.style)
+        shot("12-restaurer")
+        touch("Remplacer")
+        screen.waitUntil(10_000) { screen.onAllNodesWithText("Core : réglages remis.").fetchSemanticsNodes().isNotEmpty() }
+        assertEquals(LookStyle.INK, app.store.config.value.style)
+        screen.onNodeWithText("Explorer : pas installée, laissée de côté.").performScrollTo().assertIsDisplayed()
+    }
+
+    /** The file the user picks in Android's page. */
+    private fun answer(file: android.net.Uri) {
+        scenario!!.onActivity { activity ->
+            val asked = shadowOf(activity).nextStartedActivityForResult
+            shadowOf(activity).receiveResult(asked.intent, android.app.Activity.RESULT_OK, android.content.Intent().setData(file))
+        }
     }
 
     @Test
     fun diagnostic() {
-        Robolectric.buildContentProvider(CoreLink::class.java).create("${RuntimeEnvironment.getApplication().packageName}.core")
+        Robolectric.buildContentProvider(CoreLink::class.java).create("${app.packageName}.core")
         Crashes.write(app, "0.1.0", IllegalStateException("x"))
         open()
-        screen.onNodeWithContentDescription("Réglages").performClick()
-        screen.onNodeWithText("Voir le diagnostic").performScrollTo().performClick()
+        settings("Diagnostic")
         screen.waitUntil(15_000) { screen.onAllNodesWithText("Copier le rapport").fetchSemanticsNodes().isNotEmpty() }
         screen.onNodeWithText("1 plantage").performScrollTo().assertIsDisplayed()
         shot("7-diagnostic")

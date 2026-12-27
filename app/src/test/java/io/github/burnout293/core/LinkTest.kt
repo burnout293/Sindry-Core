@@ -1,5 +1,9 @@
 package io.github.burnout293.core
 
+import android.content.pm.ApplicationInfo
+import android.content.pm.PackageInfo
+import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Bundle
 import io.github.burnout293.core.data.Backup
 import io.github.burnout293.core.data.Links
@@ -7,14 +11,17 @@ import io.github.burnout293.core.data.LookStyle
 import io.github.burnout293.core.data.Member
 import io.github.burnout293.core.data.Report
 import io.github.burnout293.core.link.AppLink
+import io.github.burnout293.core.link.AppLink.Companion.text
 import io.github.burnout293.core.link.Crashes
 import io.github.burnout293.core.link.Hub
 import io.github.burnout293.core.ui.plain
 import io.github.burnout293.core.ui.written
 import java.io.File
+import java.io.FileNotFoundException
 import java.time.LocalDate
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -28,19 +35,55 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.Implementation
+import org.robolectric.annotation.Implements
+import org.robolectric.shadows.ShadowApplicationPackageManager
+import org.robolectric.shadows.ShadowBinder
+
+/** Never ready. */
+class SlowHub : AppLink() {
+    override fun busy(): String? {
+        Thread.sleep(20_000)
+        return null
+    }
+    override fun lines(): List<String> = emptyList()
+    override fun export() = ""
+    override fun restore(text: String) = false
+}
+
+/** Robolectric says yes to everyone: here, only an app is of its own family. */
+@Implements(className = "android.app.ApplicationPackageManager")
+class Signed : ShadowApplicationPackageManager() {
+    @Implementation
+    override fun checkSignatures(one: Int, other: Int) = if (one == other) PackageManager.SIGNATURE_MATCH else PackageManager.SIGNATURE_NO_MATCH
+}
 
 /** What the apps say to each other. */
 @RunWith(RobolectricTestRunner::class)
-@Config(application = CoreApp::class)
+@Config(application = CoreApp::class, shadows = [Signed::class])
 class LinkTest {
     private val app get() = RuntimeEnvironment.getApplication() as CoreApp
     private val links get() = Links(app, app.scope)
 
     private fun <T> run(what: suspend () -> T): T = runBlocking(Dispatchers.Default) { what() }
 
+    private fun core(on: Boolean) = shadowOf(app.packageManager).installPackage(PackageInfo().apply {
+        packageName = Hub.CORE
+        applicationInfo = ApplicationInfo().apply {
+            packageName = Hub.CORE
+            enabled = on
+        }
+    })
+
+    /** Another app, signed by someone else, is the one that calls. */
+    private fun stranger() = ShadowBinder.setCallingUid(12345)
+
+    @After
+    fun close() = ShadowBinder.reset()
+
     @Before
     fun prepare() {
-        shadowOf(app).grantPermissions(AppLink.PERMISSION)
+        core(true)
         Robolectric.buildContentProvider(PretendLink::class.java).create("${Member.NEWS.pkg}.core")
         Robolectric.buildContentProvider(HubProvider::class.java).create(Hub.AUTHORITY)
         PretendLink.settings = "{\"a\":1}"
@@ -49,12 +92,46 @@ class LinkTest {
 
     @Test
     fun strangersAreSentAway() {
-        shadowOf(app).denyPermissions(AppLink.PERMISSION)
         val link = Robolectric.buildContentProvider(PretendLink::class.java).create("x.core").get()
         val hub = Robolectric.buildContentProvider(HubProvider::class.java).create("x.hub").get()
+        assertTrue(hub.call("relay", null, null).getBoolean("on"))
+        stranger()
         assertThrows(SecurityException::class.java) { link.call("export", null, null) }
         assertThrows(SecurityException::class.java) { hub.call("relay", null, null) }
+        assertNull(link.query(Uri.EMPTY, null, null, null, null))
+        assertThrows(FileNotFoundException::class.java) { link.openFile(Uri.EMPTY, "r") }
+    }
+
+    @Test
+    fun theLastAnswerOfCoreStands() {
+        assertFalse("never asked", Hub.relayed(app))
+        assertTrue(Hub.relays(app))
+        stranger() // Core refuses to answer.
+        assertTrue(Hub.relays(app))
+        assertTrue(Hub.relayed(app))
+        core(false)
+        assertFalse("turned off", Hub.relays(app))
+        core(true)
+        assertFalse("what it said left with it", Hub.relayed(app))
+        ShadowBinder.reset()
+        assertTrue(Hub.relays(app))
+        shadowOf(app.packageManager).deletePackage(Hub.CORE)
+        assertFalse(Hub.relayed(app))
+        assertNull(Hub.looked(app))
+    }
+
+    @Test
+    fun aSlowCoreIsNotWaitedFor() {
+        Robolectric.buildContentProvider(SlowHub::class.java).create(Hub.AUTHORITY)
+        val start = System.nanoTime()
         assertFalse(Hub.relays(app))
+        assertTrue(System.nanoTime() - start < 7_000_000_000)
+    }
+
+    @Test
+    fun tooLongIsRefused() {
+        assertEquals("abc", "abc".byteInputStream().text(3))
+        assertNull("abcd".byteInputStream().text(3))
     }
 
     @Test

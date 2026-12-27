@@ -33,6 +33,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.github.burnout293.core.MainActivity
 import io.github.burnout293.core.R
+import io.github.burnout293.core.data.Backup
 import io.github.burnout293.core.data.Member
 
 @Composable
@@ -112,4 +113,17 @@ fun EditionSheet(member: Member, runner: Runner) = Scrolling {
     Head("Quelle édition de ${member.short} ?", "Les deux ont la même signature. Core ne passe jamais de l’une à l’autre sans toi.")
     ActionLine(R.drawable.g_package, "Complète", "Avec le verrouillage par geste et les pastilles. Certains téléphones la refusent.") { runner.install(member, light = false) }
     if (now.next(member, light = true) != null) ActionLine(R.drawable.g_package, "Légère", "Sans ces deux fonctions, tout le reste y est.") { runner.install(member, light = true) }
+}
+
+@Composable
+fun RestoreSheet(backup: Backup, runner: Runner) = Scrolling {
+    val shell = LocalShell.current
+    val now by LocalApp.current.fleet.state.collectAsState()
+    val (here, gone) = backup.parts.keys.partition { now.ship(it).installed != null }
+    Head("Remplacer les réglages ?", if (here.isEmpty()) "Aucune appli de ce fichier n’est sur ce téléphone." else "Ceux du fichier prennent la place des réglages actuels de : ${here.joinToString { it.short }}.")
+    if (here.isNotEmpty() && gone.isNotEmpty()) Hint("Pas sur ce téléphone, laissées de côté : ${gone.joinToString { it.short }}.", Modifier.padding(bottom = 8.dp))
+    Flow(Modifier.padding(top = 8.dp)) {
+        if (here.isNotEmpty()) PillButton("Remplacer", glyph = R.drawable.g_upload, main = true) { runner.restore(backup) }
+        PillButton("Annuler") { shell.closeSheet() }
+    }
 }

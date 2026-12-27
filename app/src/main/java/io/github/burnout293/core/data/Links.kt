@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Bundle
 import android.os.ParcelFileDescriptor
 import android.util.Log
+import io.github.burnout293.core.link.AppLink
 import java.io.File
 import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
@@ -58,7 +59,7 @@ class Links(private val context: Context, private val scope: CoroutineScope) {
     suspend fun export(member: Member): String? = withFile { file ->
         val target = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_WRITE_ONLY or ParcelFileDescriptor.MODE_CREATE or ParcelFileDescriptor.MODE_TRUNCATE)
         val answer = target.use { ask(member, "export", Bundle().apply { putParcelable("file", it) }, LONG) }
-        if (answer is Answer.Yes) file.readText() else null
+        if (answer is Answer.Yes && file.length() <= AppLink.MOST) file.readText() else null
     }
 
     suspend fun restore(member: Member, settings: String): Answer = withFile { file ->

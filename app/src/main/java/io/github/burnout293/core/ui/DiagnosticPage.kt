@@ -1,11 +1,7 @@
 package io.github.burnout293.core.ui
 
 import android.os.Build
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -28,42 +24,37 @@ import java.util.Locale
 import kotlinx.coroutines.launch
 
 @Composable
-fun DiagnosticPage(runner: Runner) {
+fun DiagnosticParts(runner: Runner) {
     val app = LocalApp.current
-    val shell = LocalShell.current
     val now by app.fleet.state.collectAsState()
     val scope = rememberCoroutineScope()
     var again by remember { mutableIntStateOf(0) }
     val here = Member.entries.filter { now.ship(it).installed != null }
     val reports by produceState<Map<Member, Report>>(emptyMap(), again, here) { here.forEach { value = value + (it to app.links.report(it)) } }
-    Column(Modifier.fillMaxSize()) {
-        TopBar("Diagnostic") { shell.back() }
-        Column(Modifier.verticalScroll(rememberScrollState()).padding(start = 18.dp, end = 18.dp, bottom = bottomRoom())) {
-            Hint("Le rapport ne contient ni nom de fichier, ni adresse, ni rien de personnel.", Modifier.padding(top = 4.dp, bottom = 12.dp))
-            Flow(Modifier.padding(bottom = 20.dp)) {
-                if (reports.size == here.size) PillButton("Copier le rapport", main = true) { runner.copy(written(now, reports)) }
-                if (reports.values.any { it.crashes.isNotEmpty() }) PillButton("Effacer les plantages") {
-                    scope.launch {
-                        here.forEach { app.links.clear(it) }
-                        again++
-                    }
+    TopicPart(null, "L’état et les plantages de chaque appli. Le rapport ne contient ni nom de fichier, ni adresse, ni rien de personnel.") {
+        Flow {
+            if (reports.size == here.size) PillButton("Copier le rapport", main = true) { runner.copy(written(now, reports)) }
+            if (reports.values.any { it.crashes.isNotEmpty() }) PillButton("Effacer les plantages") {
+                scope.launch {
+                    here.forEach { app.links.clear(it) }
+                    again++
                 }
             }
-            here.forEach { member ->
-                val report = reports[member]
-                Section(member.title) {
-                    Text("Version ${now.ship(member).installed}${if (now.ship(member).light) ", édition légère" else ""}", style = Type.body)
-                    when {
-                        report == null -> Hint("Lecture en cours…")
-                        !report.known -> Hint("Cette version ne parle pas encore avec Core.", Modifier.padding(top = 4.dp))
-                        else -> {
-                            report.lines.forEach { Text(it, Modifier.padding(top = 4.dp), style = Type.small, color = LocalLook.current.dim) }
-                            Text(count(report), Modifier.padding(top = 8.dp), style = Type.body)
-                            report.crashes.forEach { crash ->
-                                Text("${moment(crash.time)}, version ${crash.version}", Modifier.padding(top = 8.dp), style = Type.small)
-                                Text(crash.trace.lineSequence().take(4).joinToString("\n"), style = Type.caption.copy(fontFamily = FontFamily.Monospace), color = LocalLook.current.dim)
-                            }
-                        }
+        }
+    }
+    here.forEach { member ->
+        val report = reports[member]
+        TopicPart(member.title) {
+            Text("Version ${now.ship(member).installed}${if (now.ship(member).light) ", édition légère" else ""}", style = Type.body)
+            when {
+                report == null -> Hint("Lecture en cours…")
+                !report.known -> Hint("Cette version ne parle pas encore avec Core.", Modifier.padding(top = 4.dp))
+                else -> {
+                    report.lines.forEach { Text(it, Modifier.padding(top = 4.dp), style = Type.small, color = LocalLook.current.dim) }
+                    Text(count(report), Modifier.padding(top = 8.dp), style = Type.body)
+                    report.crashes.forEach { crash ->
+                        Text("${moment(crash.time)}, version ${crash.version}", Modifier.padding(top = 8.dp), style = Type.small)
+                        Text(crash.trace.lineSequence().take(4).joinToString("\n"), style = Type.caption.copy(fontFamily = FontFamily.Monospace), color = LocalLook.current.dim)
                     }
                 }
             }

@@ -17,6 +17,8 @@ import io.github.burnout293.core.MainActivity
 import io.github.burnout293.core.data.Backup
 import io.github.burnout293.core.data.Links
 import io.github.burnout293.core.data.Member
+import io.github.burnout293.core.link.AppLink
+import io.github.burnout293.core.link.AppLink.Companion.text
 import java.io.IOException
 import java.time.LocalDate
 import kotlinx.coroutines.Dispatchers
@@ -125,25 +127,35 @@ class Runner(private val activity: MainActivity, private val app: CoreApp, priva
         report = if (written) listOf("Dans le fichier : ${parts.keys.joinToString { it.short }}.") + missing else listOf("Le fichier n’a pas pu être écrit.")
     }
 
-    fun restore(source: Uri) = work {
+    /** Reads the file, then asks before anything is replaced. */
+    fun choose(source: Uri) = work {
         val text = withContext(Dispatchers.IO) {
             try {
-                activity.contentResolver.openInputStream(source)?.use { it.readBytes().decodeToString() }
+                activity.contentResolver.openInputStream(source)?.use { it.text(MOST_ALL) }
             } catch (e: IOException) {
                 Log.w("Runner", "Backup not read", e)
                 null
             }
         }
         val backup = text?.let(Backup::read)
-        report = backup?.parts?.map { (member, part) ->
-            if (fleet.state.value.ship(member).installed == null) "${member.short} : pas installée, laissée de côté."
-            else when (val answer = app.links.restore(member, part.settings)) {
-                is Links.Answer.Yes -> "${member.short} : réglages remis."
-                is Links.Answer.No -> "${member.short} : ${answer.why}"
-                Links.Answer.None -> "${member.short} : sa version ne sait pas encore recevoir de sauvegarde."
-            }
-        } ?: listOf("Ce fichier n’est pas une sauvegarde Sindry.")
+        if (backup == null) report = listOf("Ce fichier n’est pas une sauvegarde Sindry.") else shell.show(Sheet.Restore(backup))
     }
+
+    fun restore(backup: Backup) {
+        shell.closeSheet()
+        work {
+            report = backup.parts.map { (member, part) ->
+                if (fleet.state.value.ship(member).installed == null) "${member.short} : pas installée, laissée de côté."
+                else when (val answer = app.links.restore(member, part.settings)) {
+                    is Links.Answer.Yes -> "${member.short} : réglages remis."
+                    is Links.Answer.No -> "${member.short} : ${answer.why}"
+                    Links.Answer.None -> "${member.short} : sa version ne sait pas encore recevoir de sauvegarde."
+                }
+            }
+        }
+    }
+
+    fun web(address: String) = start(Intent(Intent.ACTION_VIEW, address.toUri()))
 
     private fun work(what: suspend () -> Unit) {
         if (saving) return
@@ -163,5 +175,10 @@ class Runner(private val activity: MainActivity, private val app: CoreApp, priva
         activity.getSystemService(ClipboardManager::class.java).setPrimaryClip(clip)
         // Android 13 says it by itself.
         if (Build.VERSION.SDK_INT < 33) shell.say("Rapport copié")
+    }
+
+    private companion object {
+        /** The longest backup read: one part for each app. */
+        val MOST_ALL = AppLink.MOST * Member.entries.size
     }
 }

@@ -59,6 +59,9 @@ fun FleetState.words(member: Member): String {
     }
 }
 
+/** When GitHub last answered. */
+fun FleetState.last() = "Dernière recherche : ${DateUtils.getRelativeTimeSpanString(checked, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS).toString().lowercase()}"
+
 @Composable
 fun AppIcon(member: Member) = Box(Modifier.size(50.dp).clip(CircleShape), Alignment.Center) {
     // The layers of the icon are larger than what is shown of them.
@@ -89,7 +92,7 @@ fun AppsPage(runner: Runner) {
                 else -> "Tout est à jour"
             }
             Text(title, Modifier.padding(top = 8.dp), style = Type.strong)
-            val detail = now.problem ?: if (now.checked == 0L) "Touche la flèche ronde pour chercher les versions." else "Dernière recherche : ${DateUtils.getRelativeTimeSpanString(now.checked, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS).toString().lowercase()}"
+            val detail = now.problem ?: if (now.checked == 0L) "Touche la flèche ronde pour chercher les versions." else now.last()
             Text(detail, Modifier.padding(top = 2.dp, bottom = 14.dp), style = Type.small, color = look.dim)
             if (late.isNotEmpty() && !now.busy) PillButton("Tout mettre à jour (${mega(late.sumOf { now.next(it)!!.second.size })})", Modifier.padding(bottom = 18.dp), R.drawable.g_download, main = true) { runner.installAll() }
             Member.entries.forEach { member ->
