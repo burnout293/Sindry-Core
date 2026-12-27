@@ -482,6 +482,28 @@ class FleetTest {
         day()
         assertEquals("0.1.0", ship(Member.NEWS).installed)
         assertEquals(0, app.packageManager.packageInstaller.mySessions.size)
+        assertNull("asking again would change nothing", jobs.getPendingJob(Fleet.LATER))
+        assertEquals("News 0.2.0", notices.single().extras.getString("android.text"))
+    }
+
+    @Test
+    fun automaticSortsTheAppsThatDoNotSpeak() {
+        store.edit { it.copy(mode = UpdateMode.AUTO) }
+        late(Member.NEWS, byCore = true)
+        late(Member.EXPLORER, byCore = true)
+        speaks(Member.EXPLORER)
+        light(true)
+        day()
+        assertNotNull("for Explorer", jobs.getPendingJob(Fleet.LATER))
+        assertEquals("News 0.2.0", notices.single().extras.getString("android.text"))
+        jobs.cancel(Fleet.LATER)
+        light(false)
+        val work = scope.launch { fleet.work(Fleet.LATER) }
+        settle(Member.EXPLORER)
+        work.finish()
+        assertEquals("0.2.0", ship(Member.EXPLORER).installed)
+        assertEquals("0.1.0", ship(Member.NEWS).installed)
+        assertNull(jobs.getPendingJob(Fleet.LATER))
     }
 
     @Test

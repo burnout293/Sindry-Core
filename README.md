@@ -24,6 +24,7 @@ l’apparence, il faut une version de l’appli qui suit [le contrat](docs/CONTR
 - La première mise à jour d’une appli par Core demande une confirmation. Ensuite, à partir d’Android 12, Android peut
   la laisser passer sans rien demander ; avant, il demande toujours ([détails et sources](docs/INSTALLATION-ANDROID.md)).
 - En automatique, Core installe écran éteint, et seulement les applis qui savent dire qu’elles ne font rien d’important.
+  Les autres sont annoncées.
 - Pour chercher les versions, Core interroge GitHub une fois par jour, sans rien envoyer sur toi ni sur ton téléphone.
   Une version est refusée si son adresse, sa taille, son empreinte, son nom, son numéro ou sa signature ne conviennent pas.
 - L’édition légère du Launcher reste légère.

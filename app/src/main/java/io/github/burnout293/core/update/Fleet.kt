@@ -177,23 +177,25 @@ class Fleet(
         if (mode == UpdateMode.OFF) return
         look()
         if (id == CHECK) check()
-        if (mode == UpdateMode.AUTO && allowed) alone()
-        tell()
+        tell(if (mode == UpdateMode.AUTO && allowed) alone() else emptySet())
     }
 
     private val used get() = visible || context.getSystemService(PowerManager::class.java).isInteractive
 
-    /** Installs what needs nobody, when nobody is using the phone. */
-    private suspend fun alone() {
+    /** Installs what needs nobody, when nobody is using the phone. Gives the apps left to the user: they cannot say what they are doing. */
+    private suspend fun alone(): Set<Member> {
         val ready = state.value.late.filter { state.value.ship(it).silent && notes.getString("refused-${it.id}", null) != state.value.next(it)?.second?.toString() }
-        if (ready.isEmpty()) return
+        if (ready.isEmpty()) return emptySet()
         // Downloading does not wait: only closing an app does.
         ready.forEach { member -> installing.withLock { fetch(member, state.value.next(member) ?: return@withLock) } }
-        if (used) return later()
-        // An app that cannot say what it is doing is not closed behind the user's back.
-        val free = ready.filter { free(it) is Links.Answer.Yes }
-        if (free.size < ready.size) later()
-        install(free, Way.ALONE)
+        // An app that cannot say what it is doing is not closed behind the user's back. Asking it again later would change nothing.
+        val answers = ready.associateWith { free(it) }
+        val mute = answers.filterValues { it is Links.Answer.None }.keys
+        val free = answers.filterValues { it is Links.Answer.Yes }.keys
+        val used = used
+        if (if (used) mute.size < ready.size else free.size + mute.size < ready.size) later()
+        if (!used) install(free.toList(), Way.ALONE)
+        return mute
     }
 
     /** Core does not ask itself: this very work would make it say no. Only what another order still has to install counts. */
@@ -208,10 +210,10 @@ class Fleet(
     }
 
     /** Once for each set of versions. */
-    private fun tell() {
+    private fun tell(mute: Set<Member>) {
         val now = state.value
         // In automatic mode, what will install itself is not news.
-        val late = now.late.filterNot { store.config.value.mode == UpdateMode.AUTO && allowed && now.ship(it).silent }
+        val late = now.late.filterNot { store.config.value.mode == UpdateMode.AUTO && allowed && now.ship(it).silent && it !in mute }
         val text = late.joinToString { "${it.short} ${now.next(it)!!.first.version}" }
         if (late.isEmpty()) return notices.forget()
         if (!notices.on || notes.getString("told", null) == text) return
