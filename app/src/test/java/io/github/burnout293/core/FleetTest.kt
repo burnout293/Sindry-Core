@@ -1,0 +1,481 @@
+package io.github.burnout293.core
+
+import android.Manifest
+import android.app.NotificationManager
+import android.app.job.JobInfo
+import android.app.job.JobScheduler
+import android.content.Intent
+import android.content.pm.ApplicationInfo
+import android.content.pm.PackageInfo
+import android.content.pm.PackageInstaller
+import android.content.pm.Signature
+import android.content.pm.SigningInfo
+import android.os.PowerManager
+import com.sun.net.httpserver.HttpServer
+import io.github.burnout293.core.data.Links
+import io.github.burnout293.core.data.Member
+import io.github.burnout293.core.data.Store
+import io.github.burnout293.core.data.UpdateMode
+import io.github.burnout293.core.link.AppLink
+import io.github.burnout293.core.tiles.UpdateTile
+import io.github.burnout293.core.update.Fleet
+import io.github.burnout293.core.update.Release
+import io.github.burnout293.core.update.Step
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.InetSocketAddress
+import java.net.URL
+import java.security.MessageDigest
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.shadow.api.Shadow
+import org.robolectric.shadows.ShadowLooper
+import org.robolectric.shadows.ShadowPackageInstaller
+
+/** An app that speaks with Core, as the others will. */
+class PretendLink : AppLink() {
+    override fun busy() = doing
+    override fun lines() = listOf("Essai : oui")
+    override fun export() = settings
+    override fun restore(text: String): Boolean {
+        if (!text.startsWith("{")) return false
+        settings = text
+        return true
+    }
+
+    companion object {
+        var doing: String? = null
+        var settings = "{}"
+    }
+}
+
+/** The updates of all the apps, with a small server on this computer in the place of GitHub. */
+@RunWith(RobolectricTestRunner::class)
+@Config(application = CoreApp::class, sdk = [33])
+class FleetTest {
+    private val app get() = RuntimeEnvironment.getApplication() as CoreApp
+    private val packages get() = shadowOf(app.packageManager)
+    private val jobs get() = app.getSystemService(JobScheduler::class.java)
+    private val notices get() = shadowOf(app.getSystemService(NotificationManager::class.java)).allNotifications
+    private val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val asked = java.util.Collections.synchronizedList(mutableListOf<String>())
+
+    private class Online(val version: String, val files: List<String>, val address: String? = null, val size: Long? = null, val digest: String? = null)
+
+    private val online = HashMap<Member, List<Online>>()
+    private val bytes = ByteArray(40_000) { (it % 251).toByte() }
+    private var code = 200
+    private var cut = false
+    private lateinit var store: Store
+    private lateinit var fleet: Fleet
+
+    @Before
+    fun prepare() {
+        server.createContext("/") { exchange ->
+            val path = exchange.requestURI.path
+            asked += path
+            val api = path.startsWith("/api.github.com/")
+            val body = if (api) answer(Member.entries.first { path.contains("/${it.repository}/") }).encodeToByteArray() else bytes
+            if (!api && !path.endsWith("/moved")) {
+                exchange.responseHeaders.add("Location", "https://objects.example.org/moved") // As GitHub does, the file is kept elsewhere.
+                exchange.sendResponseHeaders(302, -1)
+            } else {
+                exchange.sendResponseHeaders(code, body.size.toLong())
+                exchange.responseBody.write(body, 0, if (!api && cut) body.size / 2 else body.size)
+            }
+            exchange.close()
+        }
+        server.start()
+        jobs.cancelAll()
+        packages.setCanRequestPackageInstalls(true)
+        shadowOf(app).grantPermissions(AppLink.PERMISSION, Manifest.permission.POST_NOTIFICATIONS)
+        packages.installPackage(info(Member.CORE, "0.1.0", 1))
+        PretendLink.doing = null
+        store = Store(app)
+        fleet = Fleet(app, scope, store, Links(app, scope), app.notices) { URL("http://127.0.0.1:${server.address.port}/" + it.removePrefix("https://")).openConnection() as HttpURLConnection }
+    }
+
+    @After
+    fun close() {
+        scope.coroutineContext[Job]!!.cancel()
+        server.stop(0)
+    }
+
+    private fun answer(member: Member) = JSONArray(online[member].orEmpty().map { one ->
+        val sha = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+        JSONObject().put("tag_name", "v${one.version}").put("published_at", "2026-12-27T10:00:00Z").put("body", "- **Neuf**").put(
+            "assets",
+            JSONArray(one.files.map { name ->
+                JSONObject().put("name", name).put("browser_download_url", one.address ?: "https://github.com/${member.repository}/releases/download/v${one.version}/$name").put("size", one.size ?: bytes.size.toLong())
+                    .put("digest", one.digest ?: "sha256:$sha")
+            }),
+        )
+    }).toString()
+
+    private fun name(member: Member, version: String) = "sindry-${member.id}-$version.apk"
+
+    private fun info(member: Member, version: String, code: Long, signature: String = "aa", pkg: String = if (member == Member.CORE) app.packageName else member.pkg) = PackageInfo().apply {
+        packageName = pkg
+        versionName = version
+        longVersionCode = code
+        signingInfo = Shadow.newInstanceOf(SigningInfo::class.java).also { shadowOf(it).setSignatures(arrayOf(Signature(signature))) }
+        applicationInfo = if (member == Member.CORE) app.applicationInfo else ApplicationInfo().apply { packageName = pkg }
+    }
+
+    /** What Android reads in a downloaded file. */
+    private fun archive(file: String, info: PackageInfo) = packages.setPackageArchiveInfo(File(app.noBackupFilesDir, "update/$file").path, info)
+
+    /** Installed by Core or not, with a newer version online. */
+    private fun late(member: Member, byCore: Boolean = false) {
+        packages.installPackage(info(member, "0.1.0", 1))
+        (if (byCore) app.packageName else "com.example.browser").let { packages.setInstallSourceInfo(member.pkg, it, it) }
+        online[member] = listOf(Online("0.2.0", listOf(name(member, "0.2.0"))), Online("0.1.0", listOf(name(member, "0.1.0"))))
+        archive(name(member, "0.2.0"), info(member, "0.2.0", 2))
+    }
+
+    /** The work goes from thread to thread: turns the main one until it is over. */
+    private fun wait(done: () -> Boolean) {
+        val end = System.currentTimeMillis() + 10_000
+        while (true) {
+            ShadowLooper.idleMainLooper()
+            if (done()) return
+            assertTrue("too long: ${fleet.state.value}", System.currentTimeMillis() < end)
+            Thread.sleep(5)
+        }
+    }
+
+    private fun Job.finish() = wait { isCompleted }
+    private fun day(id: Int = Fleet.CHECK) = scope.launch { fleet.work(id) }.finish()
+    private fun ship(member: Member) = fleet.state.value.ship(member)
+    private fun session() = app.packageManager.packageInstaller.mySessions.single()
+
+    /** Android answers once it was given the file, never before. Read without opening the session: that would replace the one of Core. */
+    private fun given(id: Int): Boolean {
+        fun Class<*>.read(name: String, from: Any): Any? = getDeclaredField(name).apply { isAccessible = true }.get(from)
+        val installer: Any = Shadow.extract(app.packageManager.packageInstaller)
+        val open = (ShadowPackageInstaller::class.java.read("sessions", installer) as Map<*, *>)[id] ?: return false
+        return ShadowPackageInstaller.ShadowSession::class.java.read("statusReceiver", Shadow.extract(open)) != null
+    }
+
+    private fun check() {
+        fleet.look()
+        fleet.checkNow().finish()
+    }
+
+    /** Android's answer, with the new version in place when it is good. */
+    private fun settle(member: Member, status: Int = PackageInstaller.STATUS_SUCCESS) {
+        wait { ship(member).step == Step.INSTALLING && app.packageManager.packageInstaller.mySessions.any { it.appPackageName == member.pkg && given(it.sessionId) } }
+        val id = app.packageManager.packageInstaller.mySessions.last { it.appPackageName == member.pkg }.sessionId
+        if (status == PackageInstaller.STATUS_SUCCESS) packages.installPackage(info(member, "0.2.0", 2))
+        fleet.answered(id, status, null)
+    }
+
+    @Test
+    fun findsWhatIsLate() {
+        late(Member.NEWS)
+        packages.installPackage(info(Member.WALLPAPERS, "0.10.0", 9))
+        online[Member.WALLPAPERS] = listOf(Online("0.9.0", listOf(name(Member.WALLPAPERS, "0.9.0"))))
+        online[Member.EXPLORER] = listOf(Online("1.3.0", listOf(name(Member.EXPLORER, "1.3.0"))))
+        check()
+        val now = fleet.state.value
+        assertEquals(listOf(Member.NEWS), now.late)
+        assertEquals("1.3.0", now.next(Member.EXPLORER)!!.first.version)
+        assertNull(ship(Member.EXPLORER).installed)
+        assertEquals(2, ship(Member.NEWS).releases.size)
+        assertTrue(now.checked > 0)
+        assertEquals("1 nouvelle", UpdateTile.face(now).detail)
+        // Known again after a restart, without asking.
+        val again = Fleet(app, scope, store, Links(app, scope), app.notices).also { it.start() }
+        assertEquals(listOf(Member.NEWS), again.state.value.late)
+    }
+
+    @Test
+    fun aVersionWithoutItsFileIsPassedOver() {
+        late(Member.NEWS)
+        online[Member.NEWS] = listOf(Online("0.3.0", listOf("autre.apk"))) + online[Member.NEWS]!!
+        check()
+        assertEquals("0.2.0", fleet.state.value.next(Member.NEWS)!!.first.version)
+    }
+
+    @Test
+    fun theLightEditionStaysLight() {
+        packages.installPackage(info(Member.LAUNCHER, "0.1.0-legere", 1))
+        online[Member.LAUNCHER] = listOf(Online("0.3.0", listOf(name(Member.LAUNCHER, "0.3.0"))), Online("0.2.0", listOf(name(Member.LAUNCHER, "0.2.0"), "sindry-launcher-0.2.0-legere.apk")))
+        check()
+        assertTrue(ship(Member.LAUNCHER).light)
+        assertEquals("sindry-launcher-0.2.0-legere.apk", fleet.state.value.next(Member.LAUNCHER)!!.second.name)
+        // The full edition under the name of the light one.
+        archive("sindry-launcher-0.2.0-legere.apk", info(Member.LAUNCHER, "0.2.0", 2))
+        fleet.installNow(Member.LAUNCHER).finish()
+        assertTrue(ship(Member.LAUNCHER).message!!.contains("autre édition"))
+    }
+
+    @Test
+    fun installsOneAfterTheOther() {
+        late(Member.WALLPAPERS)
+        late(Member.NEWS)
+        check()
+        val all = fleet.installAll()
+        settle(Member.WALLPAPERS)
+        settle(Member.NEWS)
+        all.finish()
+        assertTrue(fleet.state.value.late.isEmpty())
+        assertFalse(fleet.state.value.busy)
+        assertEquals("0.2.0", ship(Member.NEWS).installed)
+        assertEquals(emptyList<File>(), File(app.noBackupFilesDir, "update").listFiles()!!.toList())
+        assertEquals("À jour", UpdateTile.face(fleet.state.value).detail)
+    }
+
+    @Test
+    fun installsAnAppThatIsNotThere() {
+        online[Member.EXPLORER] = listOf(Online("0.2.0", listOf(name(Member.EXPLORER, "0.2.0"))))
+        archive(name(Member.EXPLORER, "0.2.0"), info(Member.EXPLORER, "0.2.0", 2))
+        check()
+        assertTrue(fleet.state.value.late.isEmpty())
+        val one = fleet.installNow(Member.EXPLORER)
+        settle(Member.EXPLORER)
+        one.finish()
+        assertEquals("0.2.0", ship(Member.EXPLORER).installed)
+    }
+
+    @Test
+    fun aNewAppMustHaveTheKeyOfCore() {
+        online[Member.EXPLORER] = listOf(Online("0.2.0", listOf(name(Member.EXPLORER, "0.2.0"))))
+        archive(name(Member.EXPLORER, "0.2.0"), info(Member.EXPLORER, "0.2.0", 2, signature = "bb"))
+        refused(Member.EXPLORER, "même auteur")
+    }
+
+    private fun refused(member: Member, why: String) {
+        check()
+        fleet.installNow(member).finish()
+        assertTrue(ship(member).message.toString(), ship(member).message!!.contains(why))
+        assertEquals(0, app.packageManager.packageInstaller.mySessions.size)
+        assertTrue(File(app.noBackupFilesDir, "update").listFiles().orEmpty().isEmpty())
+    }
+
+    private fun news(address: String? = null, size: Long? = null, digest: String? = null) {
+        late(Member.NEWS)
+        online[Member.NEWS] = listOf(Online("0.2.0", listOf(name(Member.NEWS, "0.2.0")), address, size, digest))
+    }
+
+    @Test
+    fun refusesAnotherAddress() {
+        news(address = "https://github.com/someone/Sindry-News/releases/download/v0.2.0/a.apk")
+        refused(Member.NEWS, "bon dépôt")
+        assertTrue(asked.none { !it.startsWith("/api") })
+    }
+
+    @Test
+    fun refusesAnAddressThatClimbs() = news(address = "https://github.com/burnout293/Sindry-News/releases/download/../../x.apk").also { refused(Member.NEWS, "bon dépôt") }
+
+    @Test
+    fun refusesALongerFile() = news(size = 30_000).also { refused(Member.NEWS, "bonne taille") }
+
+    @Test
+    fun refusesAShorterFile() = news(size = 50_000).also { refused(Member.NEWS, "bonne taille") }
+
+    @Test
+    fun refusesAnotherDigest() = news(digest = "sha256:" + "0".repeat(64)).also { refused(Member.NEWS, "abîmé") }
+
+    @Test
+    fun refusesAnotherApp() {
+        news()
+        archive(name(Member.NEWS, "0.2.0"), info(Member.NEWS, "0.2.0", 2, pkg = "com.example"))
+        refused(Member.NEWS, "autre appli")
+    }
+
+    @Test
+    fun refusesAnotherVersion() {
+        news()
+        archive(name(Member.NEWS, "0.2.0"), info(Member.NEWS, "0.2.1", 2))
+        refused(Member.NEWS, "autre version")
+    }
+
+    @Test
+    fun refusesTheSameNumber() {
+        news()
+        archive(name(Member.NEWS, "0.2.0"), info(Member.NEWS, "0.2.0", 1))
+        refused(Member.NEWS, "plus récente")
+    }
+
+    @Test
+    fun refusesAnotherSignature() {
+        news()
+        archive(name(Member.NEWS, "0.2.0"), info(Member.NEWS, "0.2.0", 2, signature = "bb"))
+        refused(Member.NEWS, "même auteur")
+    }
+
+    @Test
+    fun aCutConnectionIsNotARefusal() {
+        late(Member.NEWS)
+        cut = true
+        refused(Member.NEWS, "téléchargement a échoué")
+        cut = false
+        val one = fleet.installNow(Member.NEWS)
+        settle(Member.NEWS)
+        one.finish()
+        assertNull(ship(Member.NEWS).message)
+    }
+
+    @Test
+    fun saysWhenGithubLimits() {
+        late(Member.NEWS)
+        check()
+        code = 403
+        check()
+        assertTrue(fleet.state.value.problem!!.contains("limite"))
+        assertEquals("what was known stays", listOf(Member.NEWS), fleet.state.value.late)
+    }
+
+    @Test
+    fun aRefusalByTheUserIsSaid() {
+        late(Member.NEWS)
+        check()
+        val one = fleet.installNow(Member.NEWS)
+        wait { ship(Member.NEWS).step == Step.INSTALLING && app.packageManager.packageInstaller.mySessions.any { given(it.sessionId) } }
+        fleet.visible = true
+        fleet.answered(session().sessionId, PackageInstaller.STATUS_PENDING_USER_ACTION, Intent("confirm"))
+        assertEquals(Step.WAITING, ship(Member.NEWS).step)
+        assertEquals("confirm", shadowOf(app).nextStartedActivity.action)
+        fleet.give()
+        one.finish()
+        assertEquals("Installation annulée.", ship(Member.NEWS).message)
+        assertEquals(listOf(Member.NEWS), fleet.state.value.late)
+    }
+
+    @Test
+    fun behindAnotherAppTheQuestionBecomesANotification() {
+        late(Member.NEWS)
+        check()
+        fleet.installNow(Member.NEWS)
+        wait { ship(Member.NEWS).step == Step.INSTALLING && app.packageManager.packageInstaller.mySessions.any { given(it.sessionId) } }
+        fleet.answered(session().sessionId, PackageInstaller.STATUS_PENDING_USER_ACTION, Intent("confirm"))
+        assertNull(shadowOf(app).nextStartedActivity)
+        assertEquals("Sindry News est prête", notices.single().extras.getString("android.title"))
+    }
+
+    @Test
+    fun tellsOnceForAllTheApps() {
+        late(Member.WALLPAPERS)
+        late(Member.NEWS)
+        day()
+        assertEquals("2 nouvelles versions", notices.single().extras.getString("android.title"))
+        assertEquals("Wallpapers 0.2.0, News 0.2.0", notices.single().extras.getString("android.text"))
+        assertTrue(asked.none { !it.startsWith("/api") })
+        app.getSystemService(NotificationManager::class.java).cancelAll()
+        day()
+        assertTrue(notices.isEmpty())
+    }
+
+    @Test
+    fun offAsksNothing() {
+        late(Member.NEWS)
+        store.edit { it.copy(mode = UpdateMode.OFF) }
+        fleet.plan()
+        assertNull(jobs.getPendingJob(Fleet.CHECK))
+        day()
+        assertTrue(asked.isEmpty())
+    }
+
+    @Suppress("DEPRECATION")
+    @Test
+    fun automaticWaitsForAFreeNetwork() {
+        fun network() = jobs.getPendingJob(Fleet.CHECK)!!.networkType
+        fleet.plan()
+        assertEquals(JobInfo.NETWORK_TYPE_ANY, network())
+        store.edit { it.copy(mode = UpdateMode.AUTO) }
+        fleet.plan()
+        assertEquals(JobInfo.NETWORK_TYPE_UNMETERED, network())
+        store.edit { it.copy(mobile = true) }
+        fleet.plan()
+        assertEquals(JobInfo.NETWORK_TYPE_ANY, network())
+    }
+
+    private fun speaks(member: Member) = Robolectric.buildContentProvider(PretendLink::class.java).create("${member.pkg}.core")
+    private fun light(on: Boolean) = shadowOf(app.getSystemService(PowerManager::class.java)).turnScreenOn(on)
+
+    @Test
+    fun automaticInstallsOnlyWhatNeedsNobody() {
+        store.edit { it.copy(mode = UpdateMode.AUTO) }
+        late(Member.WALLPAPERS, byCore = true)
+        late(Member.NEWS)
+        speaks(Member.WALLPAPERS)
+        light(false)
+        val work = scope.launch { fleet.work(Fleet.CHECK) }
+        settle(Member.WALLPAPERS)
+        work.finish()
+        assertEquals("0.2.0", ship(Member.WALLPAPERS).installed)
+        assertEquals("0.1.0", ship(Member.NEWS).installed)
+        assertEquals("News 0.2.0", notices.single().extras.getString("android.text"))
+    }
+
+    @Test
+    fun automaticWaitsForTheScreenAndForTheApp() {
+        store.edit { it.copy(mode = UpdateMode.AUTO) }
+        late(Member.NEWS, byCore = true)
+        speaks(Member.NEWS)
+        light(true)
+        day()
+        assertNotNull(jobs.getPendingJob(Fleet.LATER))
+        assertTrue("downloaded meanwhile", File(app.noBackupFilesDir, "update/${name(Member.NEWS, "0.2.0")}").exists())
+        jobs.cancel(Fleet.LATER)
+        light(false)
+        PretendLink.doing = "une lecture est en cours"
+        day(Fleet.LATER)
+        assertNotNull(jobs.getPendingJob(Fleet.LATER))
+        assertEquals("0.1.0", ship(Member.NEWS).installed)
+        assertTrue(notices.isEmpty())
+    }
+
+    @Test
+    fun automaticLeavesAnAppThatCannotSayWhatItDoes() {
+        store.edit { it.copy(mode = UpdateMode.AUTO) }
+        late(Member.NEWS, byCore = true)
+        light(false)
+        day()
+        assertEquals("0.1.0", ship(Member.NEWS).installed)
+        assertEquals(0, app.packageManager.packageInstaller.mySessions.size)
+    }
+
+    @Test
+    fun allDoesNotCutWhatAnAppIsDoing() {
+        late(Member.NEWS)
+        speaks(Member.NEWS)
+        PretendLink.doing = "une lecture est en cours"
+        check()
+        fleet.installAll().finish()
+        assertEquals("Pas maintenant : une lecture est en cours.", ship(Member.NEWS).message)
+        val one = fleet.installNow(Member.NEWS)
+        settle(Member.NEWS)
+        one.finish()
+        assertEquals("0.2.0", ship(Member.NEWS).installed)
+    }
+
+    @Test
+    fun comparesNumbers() {
+        assertTrue(Release.newer("0.10.0", "0.9.0"))
+        assertTrue(Release.newer("1.0.1", "1.0"))
+        assertFalse(Release.newer("0.9.0", "0.9.0"))
+        assertFalse(Release.newer("beta", "0.9.0"))
+    }
+}

@@ -1,0 +1,123 @@
+package io.github.burnout293.core
+
+import android.os.Bundle
+import io.github.burnout293.core.data.Backup
+import io.github.burnout293.core.data.Links
+import io.github.burnout293.core.data.LookStyle
+import io.github.burnout293.core.data.Member
+import io.github.burnout293.core.data.Report
+import io.github.burnout293.core.link.AppLink
+import io.github.burnout293.core.link.Crashes
+import io.github.burnout293.core.link.Hub
+import io.github.burnout293.core.ui.plain
+import io.github.burnout293.core.ui.written
+import java.io.File
+import java.time.LocalDate
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+
+/** What the apps say to each other. */
+@RunWith(RobolectricTestRunner::class)
+@Config(application = CoreApp::class)
+class LinkTest {
+    private val app get() = RuntimeEnvironment.getApplication() as CoreApp
+    private val links get() = Links(app, app.scope)
+
+    private fun <T> run(what: suspend () -> T): T = runBlocking(Dispatchers.Default) { what() }
+
+    @Before
+    fun prepare() {
+        shadowOf(app).grantPermissions(AppLink.PERMISSION)
+        Robolectric.buildContentProvider(PretendLink::class.java).create("${Member.NEWS.pkg}.core")
+        Robolectric.buildContentProvider(HubProvider::class.java).create(Hub.AUTHORITY)
+        PretendLink.settings = "{\"a\":1}"
+        PretendLink.doing = null
+    }
+
+    @Test
+    fun strangersAreSentAway() {
+        shadowOf(app).denyPermissions(AppLink.PERMISSION)
+        val link = Robolectric.buildContentProvider(PretendLink::class.java).create("x.core").get()
+        val hub = Robolectric.buildContentProvider(HubProvider::class.java).create("x.hub").get()
+        assertThrows(SecurityException::class.java) { link.call("export", null, null) }
+        assertThrows(SecurityException::class.java) { hub.call("relay", null, null) }
+        assertFalse(Hub.relays(app))
+    }
+
+    @Test
+    fun anUnknownQuestionGetsAnAnswer() {
+        val link = Robolectric.buildContentProvider(PretendLink::class.java).create("x.core").get()
+        assertFalse(link.call("dance", null, null).getBoolean("ok"))
+        assertFalse("a file is missing", link.call("export", null, Bundle()).getBoolean("ok"))
+    }
+
+    @Test
+    fun settingsGoAndComeBack() {
+        assertEquals("{\"a\":1}", run { links.export(Member.NEWS) })
+        assertTrue(run { links.restore(Member.NEWS, "{\"a\":2}") } is Links.Answer.Yes)
+        assertEquals("{\"a\":2}", PretendLink.settings)
+        assertTrue(run { links.restore(Member.NEWS, "autre chose") } is Links.Answer.No)
+        assertEquals("{\"a\":2}", PretendLink.settings)
+        assertNull("not there", run { links.export(Member.EXPLORER) })
+        assertTrue(app.cacheDir.listFiles().orEmpty().none { it.name.startsWith("link-") })
+    }
+
+    @Test
+    fun coreAnswersToo() {
+        val saved = run { links.export(Member.CORE) }!!
+        app.store.edit { it.copy(style = LookStyle.INK) }
+        assertTrue(run { links.restore(Member.CORE, saved) } is Links.Answer.Yes)
+        assertEquals(LookStyle.GLASS, app.store.config.value.style)
+        assertFalse(app.store.restore("pas du JSON"))
+    }
+
+    @Test
+    fun oneFileForAll() {
+        val backup = Backup(mapOf(Member.NEWS to Backup.Part("0.4.1", "{\"texte\":\"é \\\"\"}"), Member.CORE to Backup.Part("0.1.0", "{}")))
+        assertEquals(backup, Backup.read(backup.toJson(LocalDate.of(2026, 12, 27))))
+        assertNull(Backup.read("{}"))
+        assertNull(Backup.read("texte"))
+        assertNull(Backup.read("{\"format\":\"sindry\",\"version\":2,\"apps\":{}}"))
+    }
+
+    @Test
+    fun theLookIsSharedOnlyWhenAsked() {
+        assertTrue(Hub.relays(app))
+        assertNull(Hub.look(app))
+        app.store.edit { it.copy(shared = true, style = LookStyle.INK, color = 5) }
+        assertEquals(Hub.Common("INK", null), Hub.look(app))
+        app.store.edit { it.copy(style = LookStyle.WALLPAPER) }
+        assertEquals(Hub.Common("WALLPAPER", 5), Hub.look(app))
+    }
+
+    @Test
+    fun crashesKeepNoMessage() {
+        repeat(7) { Crashes.write(app, "0.1.$it", IllegalStateException("/storage/secret.txt", RuntimeException("adresse"))) }
+        val report = run { links.report(Member.CORE) }
+        assertEquals(5, report.crashes.size)
+        assertEquals("0.1.6", report.crashes.first().version)
+        val text = written(app.fleet.state.value, mapOf(Member.CORE to report, Member.NEWS to Report(false)))
+        assertTrue(text.contains("java.lang.IllegalStateException") && text.contains("Causé par java.lang.RuntimeException") && text.contains("5 plantages"))
+        assertFalse(text.contains("secret") || text.contains("adresse"))
+        run { links.clear(Member.CORE) }
+        assertEquals(0, run { links.report(Member.CORE) }.crashes.size)
+        File(app.noBackupFilesDir, "crashes.json").writeText("abîmé")
+        assertEquals(0, run { links.report(Member.CORE) }.crashes.size)
+    }
+
+    @Test
+    fun notesLoseTheirMarks() = assertEquals("Titre\n• Un lien et du gras", plain("## Titre\n- Un [lien](https://a.b) et du **gras**\n"))
+}

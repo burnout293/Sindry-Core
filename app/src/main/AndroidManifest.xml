@@ -1,0 +1,91 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- Reads the versions of the apps on GitHub, and downloads them. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- Looks once a day, also after a restart. -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
+
+    <!-- Only the apps signed with the same key speak together: see docs/CONTRAT.md. -->
+    <permission
+        android:name="io.github.burnout293.CORE"
+        android:protectionLevel="signature" />
+    <uses-permission android:name="io.github.burnout293.CORE" />
+
+    <queries>
+        <package android:name="io.github.burnout293.launcher" />
+        <package android:name="io.github.burnout293.wallpapers" />
+        <package android:name="io.github.burnout293.news" />
+        <package android:name="io.github.burnout293.explorer" />
+    </queries>
+
+    <application
+        android:name=".CoreApp"
+        android:allowBackup="true"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:fullBackupContent="@xml/backup_rules"
+        android:icon="@mipmap/ic_launcher"
+        android:label="@string/app_name"
+        android:supportsRtl="false"
+        android:theme="@style/Theme.Core"
+        android:usesCleartextTraffic="false">
+
+        <activity
+            android:name=".MainActivity"
+            android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenLayout|screenSize|smallestScreenSize|uiMode"
+            android:enableOnBackInvokedCallback="true"
+            android:exported="true"
+            android:launchMode="singleTask">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <!-- A long press on the quick tile. -->
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE_PREFERENCES" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+
+        <!-- What the other apps ask Core. -->
+        <provider
+            android:name=".HubProvider"
+            android:authorities="${applicationId}.hub"
+            android:exported="true"
+            android:permission="io.github.burnout293.CORE" />
+        <!-- What Core asks each app, itself included. -->
+        <provider
+            android:name=".CoreLink"
+            android:authorities="${applicationId}.core"
+            android:exported="true"
+            android:permission="io.github.burnout293.CORE" />
+
+        <service
+            android:name=".update.FleetWork"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
+        <receiver
+            android:name=".update.FleetReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+
+        <!-- The quick tile. Renaming its class would remove it from the user's panel. -->
+        <service
+            android:name=".tiles.UpdateTile"
+            android:exported="true"
+            android:icon="@drawable/t_refresh"
+            android:label="@string/tile"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+    </application>
+</manifest>
