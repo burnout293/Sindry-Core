@@ -16,8 +16,8 @@ class HubProvider : ContentProvider() {
         val config = (context.applicationContext as CoreApp).store.config.value
         val answer = Bundle().apply { putBoolean("ok", true) }
         when (method) {
-            // One setting for all the apps: Core has it as long as it is there.
-            "relay" -> answer.putBoolean("on", true)
+            // One setting for all the apps. Not before the first start: Core could not announce anything yet, and nobody would.
+            "relay" -> answer.putBoolean("on", config.welcomed)
             "style" -> {
                 answer.putBoolean("on", config.shared)
                 answer.putString("style", config.style.name)

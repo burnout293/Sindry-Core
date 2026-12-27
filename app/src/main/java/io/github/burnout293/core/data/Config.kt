@@ -8,6 +8,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
 
 enum class LookStyle(val label: String) { GLASS("Verre flouté"), INK("Encre"), WALLPAPER("Couleurs du fond") }
 
@@ -40,6 +41,9 @@ class Store(context: Context) {
     fun export(): String = json.encodeToString(Config.serializer(), config.value)
 
     fun restore(text: String): Boolean {
+        // Every setting has a default: any other JSON would pass for a backup, and put them all back.
+        val names = runCatching { json.parseToJsonElement(text).jsonObject.keys }.getOrNull() ?: return false
+        if (names.none { it in OWN }) return false
         val read = read(text) ?: return false
         edit { read.copy(welcomed = it.welcomed) }
         return true
@@ -54,6 +58,7 @@ class Store(context: Context) {
     }
 
     private companion object {
+        val OWN = setOf("mode", "mobile", "style", "color", "shared")
         val json = Json { ignoreUnknownKeys = true; encodeDefaults = true; coerceInputValues = true }
     }
 }

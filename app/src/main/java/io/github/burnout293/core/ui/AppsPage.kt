@@ -1,6 +1,5 @@
 package io.github.burnout293.core.ui
 
-import android.text.format.DateUtils
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -60,7 +59,19 @@ fun FleetState.words(member: Member): String {
 }
 
 /** When GitHub last answered. */
-fun FleetState.last() = "Dernière recherche : ${DateUtils.getRelativeTimeSpanString(checked, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS).toString().lowercase()}"
+fun FleetState.last() = "Dernière recherche : ${ago(System.currentTimeMillis() - checked)}"
+
+/** In French whatever the language of the phone, like the rest of Core. */
+internal fun ago(time: Long): String {
+    fun some(count: Long, name: String) = "il y a $count $name${if (count > 1) "s" else ""}"
+    val minutes = time / 60_000
+    return when {
+        minutes < 1 -> "à l’instant"
+        minutes < 60 -> some(minutes, "minute")
+        minutes < 24 * 60 -> some(minutes / 60, "heure")
+        else -> some(minutes / (24 * 60), "jour")
+    }
+}
 
 @Composable
 fun AppIcon(member: Member) = Box(Modifier.size(50.dp).clip(CircleShape), Alignment.Center) {

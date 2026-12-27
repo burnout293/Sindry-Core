@@ -8,6 +8,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageInstaller
 import android.os.Build
+import android.os.Bundle
 import android.os.PowerManager
 import android.util.Log
 import androidx.core.content.edit
@@ -190,9 +191,16 @@ class Fleet(
         ready.forEach { member -> installing.withLock { fetch(member, state.value.next(member) ?: return@withLock) } }
         if (used) return later()
         // An app that cannot say what it is doing is not closed behind the user's back.
-        val free = ready.filter { links.mayInstall(it) is Links.Answer.Yes }
+        val free = ready.filter { free(it) is Links.Answer.Yes }
         if (free.size < ready.size) later()
         install(free, Way.ALONE)
+    }
+
+    /** Core does not ask itself: this very work would make it say no. Only what another order still has to install counts. */
+    private suspend fun free(member: Member): Links.Answer = when {
+        member != Member.CORE -> links.mayInstall(member)
+        state.value.ships.any { (other, ship) -> other != Member.CORE && ship.step != Step.NONE } -> Links.Answer.No("une mise à jour est en cours")
+        else -> Links.Answer.Yes(Bundle.EMPTY)
     }
 
     private fun later() {
@@ -283,7 +291,7 @@ class Fleet(
                 installing.withLock {
                     val next = state.value.next(member, light ?: state.value.ship(member).light) ?: return@withLock
                     // One app alone is a clear order; "all" does not cut what another app is doing.
-                    if (way == Way.ALL) (links.mayInstall(member) as? Links.Answer.No)?.let { return@withLock say(member, "Pas maintenant : ${it.why}.") }
+                    if (way == Way.ALL) (free(member) as? Links.Answer.No)?.let { return@withLock say(member, "Pas maintenant : ${it.why}.") }
                     if (fetch(member, next, light)) hand(member, next)
                 }
                 change(member) { it.copy(step = Step.NONE) }

@@ -132,9 +132,10 @@ class FleetTest {
         )
     }).toString()
 
+    private fun pkg(member: Member) = if (member == Member.CORE) app.packageName else member.pkg
     private fun name(member: Member, version: String) = "sindry-${member.id}-$version.apk"
 
-    private fun info(member: Member, version: String, code: Long, signature: String = "aa", pkg: String = if (member == Member.CORE) app.packageName else member.pkg) = PackageInfo().apply {
+    private fun info(member: Member, version: String, code: Long, signature: String = "aa", pkg: String = pkg(member)) = PackageInfo().apply {
         packageName = pkg
         versionName = version
         longVersionCode = code
@@ -148,7 +149,7 @@ class FleetTest {
     /** Installed by Core or not, with a newer version online. */
     private fun late(member: Member, byCore: Boolean = false) {
         packages.installPackage(info(member, "0.1.0", 1))
-        (if (byCore) app.packageName else "com.example.browser").let { packages.setInstallSourceInfo(member.pkg, it, it) }
+        (if (byCore) app.packageName else "com.example.browser").let { packages.setInstallSourceInfo(pkg(member), it, it) }
         online[member] = listOf(Online("0.2.0", listOf(name(member, "0.2.0"))), Online("0.1.0", listOf(name(member, "0.1.0"))))
         archive(name(member, "0.2.0"), info(member, "0.2.0", 2))
     }
@@ -191,8 +192,8 @@ class FleetTest {
 
     /** Android's answer, with the new version in place when it is good. */
     private fun settle(member: Member, status: Int = PackageInstaller.STATUS_SUCCESS) {
-        wait { ship(member).step == Step.INSTALLING && sessions().any { it.appPackageName == member.pkg && given(it.sessionId) } }
-        val id = app.packageManager.packageInstaller.mySessions.last { it.appPackageName == member.pkg }.sessionId
+        wait { ship(member).step == Step.INSTALLING && sessions().any { it.appPackageName == pkg(member) && given(it.sessionId) } }
+        val id = app.packageManager.packageInstaller.mySessions.last { it.appPackageName == pkg(member) }.sessionId
         if (status == PackageInstaller.STATUS_SUCCESS) packages.installPackage(info(member, "0.2.0", 2))
         fleet.answered(id, status, null)
     }
@@ -495,6 +496,72 @@ class FleetTest {
         settle(Member.NEWS)
         one.finish()
         assertEquals("0.2.0", ship(Member.NEWS).installed)
+    }
+
+    /** Core as it really answers, about this very fleet. */
+    private fun realCore() {
+        CoreApp::class.java.getDeclaredField("fleet\$delegate").apply { isAccessible = true }.set(app, lazy { fleet })
+        Robolectric.buildContentProvider(CoreLink::class.java).create("${app.packageName}.core")
+    }
+
+    @Test
+    fun allUpdatesCoreToo() {
+        realCore()
+        late(Member.NEWS)
+        late(Member.CORE)
+        check()
+        val all = fleet.installAll()
+        settle(Member.NEWS)
+        settle(Member.CORE)
+        all.finish()
+        assertNull(ship(Member.CORE).message)
+        assertTrue(fleet.state.value.late.isEmpty())
+    }
+
+    @Test
+    fun theTileUpdatesCoreToo() {
+        realCore()
+        late(Member.CORE)
+        check()
+        val work = scope.launch { fleet.work(Fleet.NOW) }
+        settle(Member.CORE)
+        work.finish()
+        assertTrue(fleet.state.value.late.isEmpty())
+    }
+
+    @Test
+    fun automaticUpdatesCoreToo() {
+        realCore()
+        store.edit { it.copy(mode = UpdateMode.AUTO) }
+        late(Member.CORE, byCore = true)
+        light(false)
+        val work = scope.launch { fleet.work(Fleet.CHECK) }
+        settle(Member.CORE)
+        work.finish()
+        assertEquals("0.2.0", ship(Member.CORE).installed)
+    }
+
+    @Test
+    fun coreDoesNotCutAnotherOrder() {
+        realCore()
+        late(Member.NEWS)
+        late(Member.CORE)
+        check()
+        val all = fleet.installAll()
+        wait { sessions().any { it.appPackageName == Member.NEWS.pkg && given(it.sessionId) } }
+        // Asked for meanwhile: the second one still waits when the turn of Core comes.
+        late(Member.EXPLORER)
+        late(Member.WALLPAPERS)
+        check()
+        val others = fleet.installAll()
+        settle(Member.NEWS)
+        settle(Member.EXPLORER)
+        wait { ship(Member.CORE).message != null }
+        assertEquals("Pas maintenant : une mise à jour est en cours.", ship(Member.CORE).message)
+        settle(Member.WALLPAPERS)
+        others.finish()
+        all.finish()
+        assertEquals(listOf(Member.CORE), fleet.state.value.late)
     }
 
     @Test

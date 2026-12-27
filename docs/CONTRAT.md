@@ -44,7 +44,7 @@ Fournisseur `io.github.burnout293.core.hub`, méthode `call()`. Core absente : l
 
 | Méthode | Réponse |
 |---|---|
-| `relay` | `on` : Core s'occupe des mises à jour de l'appli qui appelle |
+| `relay` | `on` : Core s'occupe des mises à jour de l'appli qui appelle ; faux tant que sa mise en route n'est pas finie |
 | `style` | `on` : suivre Core ; `style` : `GLASS`, `INK` ou `WALLPAPER` ; `color` (entier, facultatif) : couleur à utiliser à la place de celle du fond d'écran |
 
 - **Attente** : 4 s au plus, hors du fil principal. Sans réponse, le dernier état connu reste vrai (`Hub.relayed`, `Hub.looked`,

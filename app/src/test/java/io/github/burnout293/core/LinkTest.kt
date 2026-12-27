@@ -14,6 +14,7 @@ import io.github.burnout293.core.link.AppLink
 import io.github.burnout293.core.link.AppLink.Companion.text
 import io.github.burnout293.core.link.Crashes
 import io.github.burnout293.core.link.Hub
+import io.github.burnout293.core.ui.ago
 import io.github.burnout293.core.ui.plain
 import io.github.burnout293.core.ui.written
 import java.io.File
@@ -84,6 +85,7 @@ class LinkTest {
     @Before
     fun prepare() {
         core(true)
+        app.store.edit { it.copy(welcomed = true) }
         Robolectric.buildContentProvider(PretendLink::class.java).create("${Member.NEWS.pkg}.core")
         Robolectric.buildContentProvider(HubProvider::class.java).create(Hub.AUTHORITY)
         PretendLink.settings = "{\"a\":1}"
@@ -118,6 +120,19 @@ class LinkTest {
         shadowOf(app.packageManager).deletePackage(Hub.CORE)
         assertFalse(Hub.relayed(app))
         assertNull(Hub.looked(app))
+    }
+
+    @Test
+    fun coreTakesOverOnlyOnceStarted() {
+        app.store.edit { it.copy(welcomed = false) }
+        assertFalse(Hub.relays(app))
+        app.store.edit { it.copy(welcomed = true) }
+        assertTrue(Hub.relays(app))
+    }
+
+    @Test
+    fun saysWhen() {
+        assertEquals(listOf("à l’instant", "à l’instant", "il y a 1 minute", "il y a 20 minutes", "il y a 1 heure", "il y a 3 jours"), listOf(-5_000L, 59_000, 60_000, 1_200_000, 3_600_000, 3 * 86_400_000L).map(::ago))
     }
 
     @Test
@@ -158,7 +173,9 @@ class LinkTest {
         app.store.edit { it.copy(style = LookStyle.INK) }
         assertTrue(run { links.restore(Member.CORE, saved) } is Links.Answer.Yes)
         assertEquals(LookStyle.GLASS, app.store.config.value.style)
-        assertFalse(app.store.restore("pas du JSON"))
+        app.store.edit { it.copy(style = LookStyle.INK) }
+        listOf("pas du JSON", "{}", "[]", "{\"theme\":1}").forEach { assertFalse(it, app.store.restore(it)) }
+        assertEquals("nothing changed", LookStyle.INK, app.store.config.value.style)
     }
 
     @Test
