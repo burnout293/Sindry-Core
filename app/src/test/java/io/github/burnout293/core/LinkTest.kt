@@ -57,6 +57,14 @@ class SlowHub : AppLink() {
 class Signed : ShadowApplicationPackageManager() {
     @Implementation
     override fun checkSignatures(one: Int, other: Int) = if (one == other) PackageManager.SIGNATURE_MATCH else PackageManager.SIGNATURE_NO_MATCH
+
+    @Implementation
+    override fun checkSignatures(one: String, other: String) = if (impostor) PackageManager.SIGNATURE_NO_MATCH else PackageManager.SIGNATURE_MATCH
+
+    companion object {
+        /** The app that has the name of Core is signed by someone else. */
+        var impostor = false
+    }
 }
 
 /** What the apps say to each other. */
@@ -80,7 +88,10 @@ class LinkTest {
     private fun stranger() = ShadowBinder.setCallingUid(12345)
 
     @After
-    fun close() = ShadowBinder.reset()
+    fun close() {
+        ShadowBinder.reset()
+        Signed.impostor = false
+    }
 
     @Before
     fun prepare() {
@@ -128,6 +139,16 @@ class LinkTest {
         assertFalse(Hub.relays(app))
         app.store.edit { it.copy(welcomed = true) }
         assertTrue(Hub.relays(app))
+    }
+
+    @Test
+    fun anImpostorIsNotCore() {
+        app.store.edit { it.copy(shared = true) }
+        assertTrue(Hub.relays(app))
+        Signed.impostor = true
+        assertFalse(Hub.relayed(app))
+        assertFalse(Hub.relays(app))
+        assertNull(Hub.look(app))
     }
 
     @Test

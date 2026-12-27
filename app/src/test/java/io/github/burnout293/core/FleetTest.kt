@@ -514,6 +514,9 @@ class FleetTest {
         check()
         fleet.installAll().finish()
         assertEquals("Pas maintenant : une lecture est en cours.", ship(Member.NEWS).message)
+        PretendLink.doing = "une lecture est en cours."
+        fleet.installAll().finish()
+        assertEquals("one full stop", "Pas maintenant : une lecture est en cours.", ship(Member.NEWS).message)
         val one = fleet.installNow(Member.NEWS)
         settle(Member.NEWS)
         one.finish()

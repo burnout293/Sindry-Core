@@ -293,7 +293,7 @@ class Fleet(
                 installing.withLock {
                     val next = state.value.next(member, light ?: state.value.ship(member).light) ?: return@withLock
                     // One app alone is a clear order; "all" does not cut what another app is doing.
-                    if (way == Way.ALL) (free(member) as? Links.Answer.No)?.let { return@withLock say(member, "Pas maintenant : ${it.why}.") }
+                    if (way == Way.ALL) (free(member) as? Links.Answer.No)?.let { return@withLock say(member, "Pas maintenant : ${it.why.trimEnd('.', ' ')}.") }
                     if (fetch(member, next, light)) hand(member, next)
                 }
                 change(member) { it.copy(step = Step.NONE) }

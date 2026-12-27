@@ -17,7 +17,7 @@ import java.io.InputStream
 
 /** What an app of the family lets Sindry Core ask: see docs/CONTRAT.md. Everything here is called outside the main thread. */
 abstract class AppLink : ContentProvider() {
-    /** What closing the app now would cut, in a short sentence; null when nothing. */
+    /** What closing the app now would cut; null when nothing. Without a capital nor a full stop, "une lecture est en cours": Core writes "Pas maintenant : une lecture est en cours." */
     protected abstract fun busy(): String?
 
     /** The state of the app, "Name: value". Never anything personal: it is made to be copied elsewhere. */

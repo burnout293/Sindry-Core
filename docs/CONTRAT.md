@@ -24,7 +24,7 @@ Fournisseur `<paquet>.core`, méthode `call()`. Toute réponse porte `ok` (bool�
 | Méthode | Extras | Réponse |
 |---|---|---|
 | `hello` | | `contract` (entier, 1), `methods` (String[]) |
-| `may_install` | | `ok` vrai si fermer l'appli maintenant ne coupe rien ; sinon `message` dit quoi |
+| `may_install` | | `ok` vrai si fermer l'appli maintenant ne coupe rien ; sinon `message` dit quoi, en minuscule et sans point final (« une lecture est en cours ») : Core écrit « Pas maintenant : une lecture est en cours. » |
 | `status` | | `lines` (String[], « Fond animé : en place »), `crashes` (texte JSON, voir plus bas) |
 | `clear_crashes` | | |
 | `export` | `file` (ParcelFileDescriptor, écriture) | y écrit ses réglages |
@@ -49,10 +49,12 @@ Fournisseur `io.github.burnout293.core.hub`, méthode `call()`. Core absente : l
 
 - **Attente** : 4 s au plus, hors du fil principal. Sans réponse, le dernier état connu reste vrai (`Hub.relayed`, `Hub.looked`,
   lisibles tout de suite). Core désinstallée ou désactivée : il est oublié, l'appli reprend seule.
+- **Retour à l'écran** : redemander `relay` et `style` à chaque fois. `Hub.watch` ne s'enregistre pas si Core est installée plus tard.
+- **Core reconnue** : installée, activée et signée avec la même clé. Une autre appli pourrait prendre son nom.
 - **Relais** : demander au démarrage et avant chaque recherche. Si `on` est vrai, ne rien chercher, annoncer ni installer.
   Réglages > Mises à jour montre alors « Sindry Core s'occupe des mises à jour » et un bouton qui ouvre Core.
   Le réglage de l'appli est gardé pour le jour où Core s'en va.
-- **Style** : demander au démarrage, puis à chaque signal sur `content://io.github.burnout293.core.hub/style`.
+- **Style** : demander au démarrage, à chaque retour à l'écran, puis à chaque signal sur `content://io.github.burnout293.core.hub/style`.
   Si `on` est vrai, la section Apparence renvoie à Core. Le choix propre à l'appli est gardé.
 
 ## Par appli
