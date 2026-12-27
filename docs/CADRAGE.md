@@ -24,11 +24,12 @@ L'appli qui réunit toutes les autres applis Sindry pour Android. Nom, idée et 
 - Reprendre `update/` des autres applis (cinq refus, hôtes de GitHub, empreinte), `STYLE-SINDRY.md`, `MISES-A-JOUR.md`, `TUILES-RAPIDES.md`.
 - Pas de liste d'autorisations sensibles : Core ne doit pas être bloquée par Play Protect.
 
-## Étapes proposées
-1. **0.1.0** : liste, installer, mettre à jour, propriétés, nouveautés, tuile, mises à jour de Core elle-même. Ne touche à aucune autre appli.
-2. **0.2.0** : relais des mises à jour et diagnostic (petite version de chaque appli).
-3. **0.3.0** : sauvegarde et style communs (petite version de chaque appli).
-4. Accès avancé, après un nouveau cadrage.
+## Étapes, réponse de l'utilisateur le 27/12/2026
+- « Fais tout d'un coup » : la première version réunit liste, installation, mises à jour, nouveautés, tuile, relais des mises
+  à jour, diagnostic, sauvegarde et style communs. Une petite version de chaque appli est nécessaire : voir `CONTRAT.md`.
+- Maquette validée. Nom de la tuile : « MàJ Sindry ».
+- Vérification des développeurs par Google : « Voir plus tard » (voir `INSTALLATION-ANDROID.md`).
+- L'accès avancé reste pour plus tard, après un nouveau cadrage.
 
 ## Avant de coder
 Maquette à valider par l'utilisateur, puis dépôt `Sindry-Core` et conversation dédiée (étiquette `sindry-android`).
