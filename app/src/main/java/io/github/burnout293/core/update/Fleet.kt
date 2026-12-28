@@ -142,7 +142,10 @@ class Fleet(
     var visible = false
 
     /** What Android was asked, and has not settled yet. */
-    private class Pending(val member: Member, val session: Int, val done: CompletableDeferred<Int>, var question: Intent? = null, var limit: Job? = null)
+    private class Pending(val member: Member, val session: Int, val done: CompletableDeferred<Int>, var question: Intent? = null, var limit: Job? = null) {
+        /** Its page was already opened. */
+        var opened = false
+    }
 
     /** What asked for an app. Once stopped, an app may be asked for again: the first order must not touch it any more. */
     private class Order
@@ -572,7 +575,8 @@ class Fleet(
             now.done.complete(PackageInstaller.STATUS_FAILURE)
             return
         }
-        now.question = question.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        now.question = question
+        now.opened = false
         change(now.member) { it.copy(step = Step.WAITING, given = false) }
         limit(now, patience, UNANSWERED)
         // Android stops an app in the background from opening a page: a notification leads there.
@@ -611,7 +615,12 @@ class Fleet(
         if (accepted(now)) return
         notices.forgetConfirm()
         limit(now, patience, UNANSWERED)
-        context.startActivity(question)
+        // The pages of Android share one task, and two questions look the same to it: without clearing, the page of an earlier
+        // one, left without an answer, would come back in place of this one. The same question only comes back to the front:
+        // closing its page could count as a refusal.
+        val clear = if (now.opened) 0 else Intent.FLAG_ACTIVITY_CLEAR_TASK
+        now.opened = true
+        context.startActivity(Intent(question).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or clear))
     }
 
     companion object {

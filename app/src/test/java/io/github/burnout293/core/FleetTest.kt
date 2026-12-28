@@ -739,6 +739,41 @@ class FleetTest {
     }
 
     @Test
+    fun aNewQuestionNeverShowsThePageOfAnOldOne() {
+        late(Member.NEWS)
+        late(Member.EXPLORER)
+        check()
+        val fresh = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
+        fun flags() = shadowOf(app).nextStartedActivity.flags
+        fleet.shown()
+        var one = fleet.installNow(Member.EXPLORER)
+        question(Member.EXPLORER)
+        assertEquals("the first time", fresh, flags())
+        fleet.hidden()
+        fleet.shown()
+        fleet.confirm()
+        assertEquals("the same page, not closed", Intent.FLAG_ACTIVITY_NEW_TASK, flags())
+        pass(fleet.patience + 1)
+        one.finish()
+        fleet.confirm()
+        assertNull("a dead question is not opened", shadowOf(app).nextStartedActivity)
+        one = fleet.installNow(Member.NEWS)
+        question(Member.NEWS)
+        assertEquals("another question", fresh, flags())
+        fleet.stop(Member.NEWS)
+        one.finish()
+        // First opened from the notification.
+        fleet.hidden()
+        fleet.installNow(Member.NEWS)
+        question(Member.NEWS)
+        assertNull(shadowOf(app).nextStartedActivity)
+        fleet.shown()
+        fleet.confirm()
+        assertEquals("from the notification", fresh, flags())
+        fleet.stopAll()
+    }
+
+    @Test
     fun passingGoesToTheNext() {
         late(Member.NEWS)
         late(Member.EXPLORER)
