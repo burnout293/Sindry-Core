@@ -10,7 +10,7 @@ import io.github.burnout293.core.MainActivity
 import io.github.burnout293.core.R
 import io.github.burnout293.core.data.Member
 
-/** The one notification for all the apps, and the one of a page of Android that waits. */
+/** The one notification for all the apps, the one of a page of Android that waits, and the one that leads back to Core after its own update. */
 class Notices(private val context: Context) {
     private val manager = context.getSystemService(NotificationManager::class.java)
 
@@ -18,25 +18,37 @@ class Notices(private val context: Context) {
 
     fun versions(count: Int, text: String) = show(VERSIONS, if (count > 1) "$count nouvelles versions" else "1 nouvelle version", text, null)
 
-    fun confirm(member: Member) = show(CONFIRM, "${member.title} est prête", "Touche ici pour confirmer l’installation.", MainActivity.CONFIRM)
+    /** In sight: the others wait behind it. */
+    fun confirm(member: Member) = show(CONFIRM, "${member.title} est prête", "Android attend ta réponse. Touche ici pour confirmer l’installation.", MainActivity.CONFIRM, high = true)
+
+    fun missed(members: List<Member>) = show(CONFIRM, "Android n’a pas eu ta réponse", "Pas installé : ${members.joinToString { it.short }}. Touche ici pour relancer.", null)
+
+    fun renewed(version: String) = show(RENEWED, "Sindry Core est à jour", "Version $version. Touche ici pour la rouvrir.", null)
+
+    fun forgetRenewed() = manager.cancel(RENEWED)
 
     fun forget() = manager.cancel(VERSIONS)
 
     fun forgetConfirm() = manager.cancel(CONFIRM)
 
-    private fun show(id: Int, title: String, text: String, page: String?) {
-        manager.createNotificationChannel(NotificationChannel(CHANNEL, "Mises à jour", NotificationManager.IMPORTANCE_LOW))
+    private fun show(id: Int, title: String, text: String, page: String?, high: Boolean = false) {
+        manager.createNotificationChannel(
+            if (high) NotificationChannel(ANSWER, "Réponses attendues", NotificationManager.IMPORTANCE_HIGH).apply { setSound(null, null) }
+            else NotificationChannel(CHANNEL, "Mises à jour", NotificationManager.IMPORTANCE_LOW),
+        )
         manager.notify(
             id,
-            Notification.Builder(context, CHANNEL).setSmallIcon(R.drawable.ic_notice).setContentTitle(title).setContentText(text)
+            Notification.Builder(context, if (high) ANSWER else CHANNEL).setSmallIcon(R.drawable.ic_notice).setContentTitle(title).setContentText(text)
                 .setStyle(Notification.BigTextStyle().bigText(text)).setContentIntent(open(context, page)).setAutoCancel(true).build(),
         )
     }
 
     companion object {
         const val CHANNEL = "updates"
+        const val ANSWER = "answers"
         const val VERSIONS = 1
         const val CONFIRM = 2
+        const val RENEWED = 3
 
         fun open(context: Context, page: String?): PendingIntent = PendingIntent.getActivity(
             context, page.hashCode(), Intent(context, MainActivity::class.java).setAction(Intent.ACTION_MAIN).putExtra(MainActivity.PAGE, page),

@@ -9,6 +9,8 @@ import android.content.Intent
 import android.content.pm.PackageInstaller
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.os.PowerManager
 import android.util.Log
 import androidx.core.content.edit
@@ -23,6 +25,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
@@ -45,7 +48,8 @@ import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
 import org.json.JSONException
 
-enum class Step { NONE, QUEUED, LOADING, CHECKING, WAITING, INSTALLING }
+/** RESTING: Core leaves Wallpapers the time to come back. WAITING: Android asked the user something. */
+enum class Step { NONE, QUEUED, RESTING, LOADING, CHECKING, WAITING, INSTALLING }
 
 /** An app of the family on this phone. */
 data class Ship(
@@ -60,9 +64,13 @@ data class Ship(
     val step: Step = Step.NONE,
     /** Part of the file already there. */
     val percent: Int = 0,
+    /** Android is installing: nothing can stop it any more. */
+    val given: Boolean = false,
     /** What came out of the last installation, in a sentence. */
     val message: String? = null,
-)
+) {
+    val stoppable: Boolean get() = step != Step.NONE && !given
+}
 
 data class FleetState(
     val ships: Map<Member, Ship> = Member.entries.associateWith { Ship() },
@@ -71,9 +79,19 @@ data class FleetState(
     val checked: Long = 0,
     /** Why GitHub did not answer. */
     val problem: String? = null,
+    /** What is being done and what follows, in order. */
+    val queue: List<Member> = emptyList(),
+    /** Core has just replaced itself with this version. */
+    val renewed: String? = null,
 ) {
     fun ship(member: Member) = ships.getValue(member)
     val busy: Boolean get() = ships.values.any { it.step != Step.NONE }
+
+    /** The app Android asks something about. */
+    val waiting: Member? get() = queue.find { ship(it).step == Step.WAITING }
+
+    /** The one that comes just before in the queue. */
+    fun before(member: Member): Member? = queue.getOrNull(queue.indexOf(member) - 1)
 
     /** The version to install, with its file: null when there is none, or when the one in place is as recent. */
     fun next(member: Member, light: Boolean = ship(member).light): Pair<Release, ApkFile>? {
@@ -111,11 +129,26 @@ class Fleet(
     /** Between the update of Wallpapers and the one of Core. */
     internal var rest = 12_000L
 
+    /** To read that Core is about to close. Only when someone looks. */
+    internal var read = 4_000L
+
+    /** For the user to answer Android: long enough to find the phone again, short enough for the rest to go on. */
+    internal var patience = 3 * 60_000L
+
+    /** For Android to install. It always answers: this only keeps a phone that does not from blocking everything. */
+    internal var most = 10 * 60_000L
+
     /** A screen of Core is shown. */
     var visible = false
 
     /** What Android was asked, and has not settled yet. */
-    private class Pending(val member: Member, val session: Int, val done: CompletableDeferred<Int>, var question: Intent? = null)
+    private class Pending(val member: Member, val session: Int, val done: CompletableDeferred<Int>, var question: Intent? = null, var limit: Job? = null)
+
+    /** What asked for an app. Once stopped, an app may be asked for again: the first order must not touch it any more. */
+    private class Order
+
+    private val orders = HashMap<Member, Order>()
+    private val tasks = HashMap<Member, Job>()
 
     private var pending: Pending? = null
 
@@ -133,11 +166,28 @@ class Fleet(
         }
         _state.update { now -> now.copy(ships = now.ships.mapValues { (member, ship) -> ship.copy(releases = kept[member.id].orEmpty()) }) }
         // What was under way stopped with Core.
+        notices.forgetConfirm()
         installer.mySessions.forEach { runCatching { installer.abandonSession(it.sessionId) } }
         look()
+        notes.getString("leaving", null)?.let { left -> if (left == state.value.ship(Member.CORE).installed) _state.update { it.copy(renewed = left) } else notes.edit { remove("leaving") } }
         keep(Member.entries.mapNotNull { state.value.next(it)?.second })
         plan()
     }
+
+    /** Core is back after its own update. Android does not always let it come back on screen: a notification leads there. */
+    internal fun returned() {
+        val version = state.value.renewed ?: return
+        if (!visible && notes.getBoolean("leaving-asked", false) && notices.on) notices.renewed(version)
+    }
+
+    /** A screen of Core comes: what it shows needs no notification, and is not told again the next time. */
+    fun shown() {
+        visible = true
+        notes.edit { remove("leaving") }
+        notices.forgetRenewed()
+    }
+
+    fun forgetRenewed() = _state.update { it.copy(renewed = null) }
 
     /** Reads again what is on the phone. */
     fun look() = _state.update { now ->
@@ -187,13 +237,19 @@ class Fleet(
         val ready = state.value.late.filter { state.value.ship(it).silent && notes.getString("refused-${it.id}", null) != state.value.next(it)?.second?.toString() }
         if (ready.isEmpty()) return emptySet()
         // Downloading does not wait: only closing an app does.
-        ready.forEach { member -> installing.withLock { fetch(member, state.value.next(member) ?: return@withLock) } }
+        val kept = ready.filter { member ->
+            installing.withLock {
+                // Already in the queue of another order.
+                val order = claim(listOf(member)) ?: return@withLock true
+                turn(member, order) { state.value.next(member)?.let { fetch(member, it) } }
+            }
+        }
         // An app that cannot say what it is doing is not closed behind the user's back. Asking it again later would change nothing.
-        val answers = ready.associateWith { free(it) }
+        val answers = kept.associateWith { free(it) }
         val mute = answers.filterValues { it is Links.Answer.None }.keys
         val free = answers.filterValues { it is Links.Answer.Yes }.keys
         val used = used
-        if (if (used) mute.size < ready.size else free.size + mute.size < ready.size) later()
+        if (if (used) mute.size < kept.size else free.size + mute.size < kept.size) later()
         if (!used) install(free.toList(), Way.ALONE)
         return mute
     }
@@ -280,30 +336,89 @@ class Fleet(
 
     private suspend fun install(members: List<Member>, way: Way, light: Boolean? = null) {
         val mine = members.filter { state.value.ship(it).step == Step.NONE }.sortedBy { if (it == Member.CORE) 2 else if (it == Member.WALLPAPERS) 1 else 0 }
-        mine.forEach { member -> change(member) { it.copy(step = Step.QUEUED, message = null) } }
+        val order = claim(mine) ?: return
         try {
-            mine.forEach { member ->
-                // Android gives an animated wallpaper ten seconds to come back: nothing else then.
-                if (member == Member.CORE && Member.WALLPAPERS in mine) delay(rest)
-                // The phone is used again: the rest can wait.
-                if (way == Way.ALONE && used) {
-                    later()
-                    return
+            // One order after the other: the queue shown is the real one.
+            installing.withLock {
+                var wallpaper = false
+                mine.forEach { member ->
+                    // The phone is used again: the rest can wait.
+                    if (way == Way.ALONE && used) {
+                        later()
+                        return
+                    }
+                    turn(member, order) {
+                        // Android gives an animated wallpaper ten seconds to come back: nothing else then.
+                        if (member == Member.CORE && wallpaper) {
+                            change(member) { it.copy(step = Step.RESTING) }
+                            delay(rest)
+                        }
+                        val next = state.value.next(member, light ?: state.value.ship(member).light) ?: return@turn
+                        // One app alone is a clear order; "all" does not cut what another app is doing.
+                        if (way == Way.ALL) (free(member) as? Links.Answer.No)?.let { return@turn say(member, "Pas maintenant : ${it.why.trimEnd('.', ' ')}.") }
+                        if (fetch(member, next, light) && hand(member, next, way) && member == Member.WALLPAPERS) wallpaper = true
+                    }
                 }
-                installing.withLock {
-                    val next = state.value.next(member, light ?: state.value.ship(member).light) ?: return@withLock
-                    // One app alone is a clear order; "all" does not cut what another app is doing.
-                    if (way == Way.ALL) (free(member) as? Links.Answer.No)?.let { return@withLock say(member, "Pas maintenant : ${it.why.trimEnd('.', ' ')}.") }
-                    if (fetch(member, next, light)) hand(member, next)
-                }
-                change(member) { it.copy(step = Step.NONE) }
             }
         } finally {
-            mine.forEach { member -> change(member) { it.copy(step = Step.NONE) } }
+            mine.forEach { release(it, order) }
             look()
             if (state.value.late.isEmpty()) notices.forget()
+            // Nobody saw the questions: one last word, which leads back to the list.
+            val missed = mine.filter { state.value.ship(it).message == MISSED }
+            if (missed.isNotEmpty() && !visible && notices.on) notices.missed(missed)
         }
     }
+
+    /** Puts the apps in the queue. Null when nothing is left to do. */
+    private fun claim(members: List<Member>): Order? {
+        val free = members.filter { state.value.ship(it).step == Step.NONE }
+        if (free.isEmpty()) return null
+        val order = Order()
+        free.forEach { member ->
+            orders[member] = order
+            change(member) { it.copy(step = Step.QUEUED, message = null, percent = 0, given = false) }
+        }
+        _state.update { it.copy(queue = it.queue + free) }
+        return order
+    }
+
+    private fun release(member: Member, order: Order) {
+        if (orders[member] === order) drop(member)
+    }
+
+    private fun drop(member: Member) {
+        orders.remove(member)
+        tasks.remove(member)
+        change(member) { it.copy(step = Step.NONE, given = false) }
+        _state.update { it.copy(queue = it.queue - member) }
+    }
+
+    /** Does [what] for an app, which can be stopped without stopping the others. False when it was. */
+    private suspend fun turn(member: Member, order: Order, what: suspend () -> Unit): Boolean {
+        if (orders[member] !== order) return false
+        coroutineScope {
+            val task = launch(start = CoroutineStart.LAZY) { what() }
+            tasks[member] = task
+            // Also waits for the end of a download that was stopped: its file is deleted before anything else starts.
+            task.join()
+        }
+        return (orders[member] === order).also { release(member, order) }
+    }
+
+    /** Stops an app, or takes it out of the queue; the others go on. False when Android is already installing it. */
+    fun stop(member: Member): Boolean {
+        if (state.value.ship(member).step == Step.NONE) return true
+        pending?.takeIf { it.member == member }?.let(::accepted)
+        if (state.value.ship(member).given) return false
+        val task = tasks[member]
+        drop(member)
+        task?.cancel()
+        return true
+    }
+
+    /** Gives the app that Android could not be stopped from installing, if there is one. */
+    fun stopAll(): Member? = state.value.queue.reversed().filterNot(::stop).firstOrNull()
 
     private fun file(wanted: ApkFile) = File(folder, wanted.name)
 
@@ -316,7 +431,6 @@ class Fleet(
     private suspend fun fetch(member: Member, next: Pair<Release, ApkFile>, light: Boolean? = null): Boolean {
         val (release, wanted) = next
         val file = file(wanted)
-        val before = state.value.ship(member).step
         try {
             val refusal = checks.announced(wanted, member.repository) ?: run {
                 if (file.length() != wanted.size) load(member, wanted, file)
@@ -331,8 +445,6 @@ class Fleet(
         } catch (e: IOException) {
             Log.i(TAG, "Not downloaded: $e")
             say(member, "Le téléchargement a échoué. Réessaie plus tard.")
-        } finally {
-            change(member) { it.copy(step = before) }
         }
         return false
     }
@@ -364,40 +476,63 @@ class Fleet(
 
     private fun say(member: Member, message: String?) = change(member) { it.copy(message = message) }
 
-    /** Gives the file to Android, which checks its signature once more, and waits for the end. */
-    private suspend fun hand(member: Member, next: Pair<Release, ApkFile>) {
+    /** Gives the file to Android, which checks its signature once more, and waits for the end. True when the app is installed. */
+    private suspend fun hand(member: Member, next: Pair<Release, ApkFile>, way: Way): Boolean {
         change(member) { it.copy(step = Step.INSTALLING) }
         val file = file(next.second)
         var session = -1
+        val watch = object : PackageInstaller.SessionCallback() {
+            override fun onProgressChanged(id: Int, progress: Float) {
+                pending?.takeIf { it.session == id && progress > ANSWERED }?.let(::given)
+            }
+
+            override fun onCreated(id: Int) = Unit
+            override fun onBadgingChanged(id: Int) = Unit
+            override fun onActiveChanged(id: Int, active: Boolean) = Unit
+            override fun onFinished(id: Int, success: Boolean) = Unit
+        }
         try {
-            val now = withContext(Dispatchers.IO) {
+            withContext(Dispatchers.IO) {
                 val wish = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
                 wish.setAppPackageName(links.pkg(member))
                 wish.setSize(file.length())
                 if (Build.VERSION.SDK_INT >= 31) wish.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
                 session = installer.createSession(wish)
-                Pending(member, session, CompletableDeferred())
-            }
-            pending = now
-            withContext(Dispatchers.IO) {
                 installer.openSession(session).use { open ->
                     open.openWrite("app.apk", 0, file.length()).use { out ->
                         file.inputStream().use { it.copyTo(out) }
                         open.fsync(out)
                     }
+                }
+            }
+            if (member == Member.CORE) {
+                if (visible) delay(read)
+                // Nothing of this process is left once Android has started.
+                withContext(Dispatchers.IO) { notes.edit(commit = true) { putString("leaving", next.first.version).putBoolean("leaving-asked", way != Way.ALONE) } }
+            }
+            val now = Pending(member, session, CompletableDeferred())
+            pending = now
+            installer.registerSessionCallback(watch, Handler(Looper.getMainLooper()))
+            given(now)
+            withContext(Dispatchers.IO) {
+                installer.openSession(session).use { open ->
                     // Android writes its answer in this intent: it cannot be immutable.
                     val flags = PendingIntent.FLAG_UPDATE_CURRENT or if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0
                     open.commit(PendingIntent.getBroadcast(context, session, Intent(context, FleetReceiver::class.java).setAction(FleetReceiver.ANSWER), flags).intentSender)
                 }
             }
-            when (now.done.await()) {
+            val end = now.done.await()
+            when (end) {
                 PackageInstaller.STATUS_SUCCESS -> file.delete()
                 PackageInstaller.STATUS_FAILURE_ABORTED -> say(member, "Installation annulée.")
                 PackageInstaller.STATUS_FAILURE_STORAGE -> say(member, "Il n’y a pas assez de place sur le téléphone.")
                 PackageInstaller.STATUS_FAILURE_CONFLICT -> say(member, "Une version signée autrement est déjà installée. Désinstalle-la d’abord.")
+                UNANSWERED -> say(member, MISSED)
+                SILENCE -> say(member, "Android n’a pas dit si l’installation a réussi. Réessaie plus tard.")
                 else -> say(member, "Android a refusé l’installation.")
             }
-            session = -1
+            if (end != UNANSWERED && end != SILENCE) session = -1
+            return end == PackageInstaller.STATUS_SUCCESS
         } catch (e: IOException) {
             Log.i(TAG, "Not installed: $e")
             say(member, "L’installation a échoué. Réessaie plus tard.")
@@ -405,9 +540,14 @@ class Fleet(
             Log.w(TAG, "Android refused", e)
             say(member, "Android a refusé l’installation.")
         } finally {
+            pending?.limit?.cancel()
             pending = null
+            installer.unregisterSessionCallback(watch)
+            notices.forgetConfirm()
+            if (member == Member.CORE) notes.edit { remove("leaving") }
             if (session != -1) runCatching { installer.abandonSession(session) }
         }
+        return false
     }
 
     /** What Android answered. [question]: the page where the user confirms, when Android wants it. */
@@ -422,21 +562,45 @@ class Fleet(
             return
         }
         now.question = question.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        change(now.member) { it.copy(step = Step.WAITING) }
+        change(now.member) { it.copy(step = Step.WAITING, given = false) }
+        limit(now, patience, UNANSWERED)
         // Android stops an app in the background from opening a page: a notification leads there.
         if (visible) confirm() else notices.confirm(now.member)
     }
 
-    /** Shows again the page of Android that waits for an answer. */
-    fun confirm() {
-        val question = pending?.question ?: return
-        notices.forgetConfirm()
-        context.startActivity(question)
+    private fun limit(now: Pending, time: Long, end: Int) {
+        now.limit?.cancel()
+        now.limit = scope.launch {
+            delay(time)
+            if (end == UNANSWERED && accepted(now)) return@launch
+            now.done.complete(end)
+        }
     }
 
-    /** The user no longer wants what waits for an answer. */
-    fun give() {
-        pending?.done?.complete(PackageInstaller.STATUS_FAILURE_ABORTED)
+    /** From here on, Android does not let go of the file. */
+    private fun given(now: Pending) {
+        val ship = state.value.ship(now.member)
+        if (ship.given) return
+        change(now.member) { it.copy(step = Step.INSTALLING, given = true) }
+        now.question = null
+        notices.forgetConfirm()
+        limit(now, most, SILENCE)
+    }
+
+    /** Android does not say when the user agrees: the progress of its work does. */
+    private fun accepted(now: Pending): Boolean {
+        if ((installer.getSessionInfo(now.session)?.progress ?: 0f) > ANSWERED) given(now)
+        return state.value.ship(now.member).given
+    }
+
+    /** Shows again the page of Android that waits for an answer. */
+    fun confirm() {
+        val now = pending ?: return
+        val question = now.question ?: return
+        if (accepted(now)) return
+        notices.forgetConfirm()
+        limit(now, patience, UNANSWERED)
+        context.startActivity(question)
     }
 
     companion object {
@@ -446,6 +610,14 @@ class Fleet(
         private const val DAY = 24 * 3_600_000L
         private const val QUARTER = 15 * 60_000L
         private const val TAG = "Fleet"
+
+        /** Android stops at 0.8 until the user agrees. */
+        private const val ANSWERED = .85f
+
+        /** Next to the answers of Android, which are never below -1. */
+        private const val UNANSWERED = -100
+        private const val SILENCE = -101
+        private const val MISSED = "Pas de réponse à temps. Tu peux relancer."
         private val JSON = Json { ignoreUnknownKeys = true }
         private val KEPT = MapSerializer(String.serializer(), ListSerializer(Release.serializer()))
     }

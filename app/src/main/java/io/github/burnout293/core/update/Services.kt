@@ -43,6 +43,7 @@ class FleetWork : JobService() {
 /** Hears what Android made of a file, and wakes Core after its own update, which cleans up behind it. */
 class FleetReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action == Intent.ACTION_MY_PACKAGE_REPLACED) return (context.applicationContext as CoreApp).fleet.returned()
         if (intent.action != ANSWER) return
         val question = IntentCompat.getParcelableExtra(intent, Intent.EXTRA_INTENT, Intent::class.java)
         (context.applicationContext as CoreApp).fleet.answered(

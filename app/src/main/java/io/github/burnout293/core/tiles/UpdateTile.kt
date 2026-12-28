@@ -80,6 +80,7 @@ class UpdateTile : TileService() {
         fun face(now: FleetState): Face {
             val late = now.late.size
             return when {
+                now.waiting != null -> Face(true, "Réponse attendue")
                 now.busy -> Face(true, "En cours")
                 now.checking -> Face(true, "Recherche")
                 late > 0 -> Face(true, if (late > 1) "$late nouvelles" else "1 nouvelle")

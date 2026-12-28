@@ -86,6 +86,7 @@ class FleetTest {
     private val bytes = ByteArray(40_000) { (it % 251).toByte() }
     private var code = 200
     private var cut = false
+    @Volatile private var slow = false
     private lateinit var store: Store
     private lateinit var fleet: Fleet
 
@@ -101,10 +102,15 @@ class FleetTest {
                 exchange.sendResponseHeaders(302, -1)
             } else {
                 exchange.sendResponseHeaders(code, body.size.toLong())
-                exchange.responseBody.write(body, 0, if (!api && cut) body.size / 2 else body.size)
+                if (!api && slow) for (from in body.indices step 1000) {
+                    if (runCatching { exchange.responseBody.write(body, from, 1000).also { exchange.responseBody.flush() } }.isFailure) break
+                    if (slow) Thread.sleep(20)
+                }
+                else exchange.responseBody.write(body, 0, if (!api && cut) body.size / 2 else body.size)
             }
             exchange.close()
         }
+        server.executor = java.util.concurrent.Executors.newCachedThreadPool { Thread(it).apply { isDaemon = true } }
         server.start()
         jobs.cancelAll()
         packages.setCanRequestPackageInstalls(true)
@@ -365,7 +371,7 @@ class FleetTest {
         fleet.answered(session().sessionId, PackageInstaller.STATUS_PENDING_USER_ACTION, Intent("confirm"))
         assertEquals(Step.WAITING, ship(Member.NEWS).step)
         assertEquals("confirm", shadowOf(app).nextStartedActivity.action)
-        fleet.give()
+        fleet.answered(session().sessionId, PackageInstaller.STATUS_FAILURE_ABORTED, null)
         one.finish()
         assertEquals("Installation annulée.", ship(Member.NEWS).message)
         assertEquals(listOf(Member.NEWS), fleet.state.value.late)
@@ -580,13 +586,251 @@ class FleetTest {
         check()
         val others = fleet.installAll()
         settle(Member.NEWS)
-        settle(Member.EXPLORER)
         wait { ship(Member.CORE).message != null }
         assertEquals("Pas maintenant : une mise à jour est en cours.", ship(Member.CORE).message)
+        settle(Member.EXPLORER)
         settle(Member.WALLPAPERS)
         others.finish()
         all.finish()
         assertEquals(listOf(Member.CORE), fleet.state.value.late)
+    }
+
+    // Stopping and starting again
+
+    private val files get() = File(app.noBackupFilesDir, "update").listFiles().orEmpty().map { it.name }
+
+    /** Android asks the user about an app. Gives its session. */
+    private fun question(member: Member): Int {
+        wait { ship(member).step == Step.INSTALLING && sessions().any { it.appPackageName == pkg(member) && given(it.sessionId) } }
+        val id = app.packageManager.packageInstaller.mySessions.last { it.appPackageName == pkg(member) }.sessionId
+        fleet.answered(id, PackageInstaller.STATUS_PENDING_USER_ACTION, Intent("confirm"))
+        assertEquals(Step.WAITING, ship(member).step)
+        return id
+    }
+
+    private fun progress(session: Int, value: Float) {
+        (Shadow.extract(app.packageManager.packageInstaller) as ShadowPackageInstaller).setSessionProgress(session, value)
+        ShadowLooper.idleMainLooper()
+    }
+
+    private fun pass(time: Long) = ShadowLooper.idleMainLooper(time, java.util.concurrent.TimeUnit.MILLISECONDS)
+
+    @Test
+    fun aMissedQuestionIsStillThereThenLetsTheRestGoOn() {
+        late(Member.NEWS)
+        late(Member.EXPLORER)
+        check()
+        val all = fleet.installAll()
+        val first = fleet.state.value.queue.first()
+        val second = fleet.state.value.queue.last()
+        assertEquals("in the queue", first, fleet.state.value.before(second))
+        question(first)
+        pass(fleet.patience / 2)
+        fleet.shown()
+        assertEquals("seen when coming back", first, fleet.state.value.waiting)
+        fleet.visible = false
+        fleet.confirm() // Starts the time again.
+        assertEquals("confirm", shadowOf(app).nextStartedActivity.action)
+        pass(fleet.patience * 3 / 4)
+        assertEquals(Step.WAITING, ship(first).step)
+        pass(fleet.patience / 2)
+        settle(second)
+        all.finish()
+        assertEquals("0.2.0", ship(second).installed)
+        assertEquals("Pas de réponse à temps. Tu peux relancer.", ship(first).message)
+        assertEquals("Android n’a pas eu ta réponse", notices.single { "réponse" in it.extras.getString("android.title")!! }.extras.getString("android.title"))
+        val again = fleet.installNow(first)
+        settle(first)
+        again.finish()
+        assertEquals("0.2.0", ship(first).installed)
+        assertNull(ship(first).message)
+    }
+
+    @Test
+    fun passingGoesToTheNext() {
+        late(Member.NEWS)
+        late(Member.EXPLORER)
+        check()
+        val all = fleet.installAll()
+        val (first, second) = fleet.state.value.queue
+        val id = question(first)
+        assertTrue(fleet.stop(first))
+        assertEquals(Step.NONE, ship(first).step)
+        settle(second)
+        all.finish()
+        assertTrue("abandoned", sessions().none { it.sessionId == id })
+        assertTrue(notices.none { it.extras.getString("android.title") == "${first.title} est prête" })
+        assertEquals(listOf(first), fleet.state.value.late)
+        assertEquals("0.2.0", ship(second).installed)
+    }
+
+    @Test
+    fun stoppingWhileItDownloads() {
+        late(Member.NEWS)
+        late(Member.EXPLORER)
+        check()
+        slow = true
+        val all = fleet.installAll()
+        val first = fleet.state.value.queue.first()
+        wait { ship(first).step == Step.LOADING && ship(first).percent > 0 }
+        assertNull(fleet.stopAll())
+        assertFalse("at once", fleet.state.value.busy)
+        // Asked for again before the first download has let go.
+        slow = false
+        val again = fleet.installNow(first)
+        settle(first)
+        all.finish()
+        again.finish()
+        assertEquals("0.2.0", ship(first).installed)
+        assertEquals("the other one stays", 1, fleet.state.value.late.size)
+        assertEquals(emptyList<String>(), files)
+        assertFalse(fleet.state.value.busy)
+    }
+
+    @Test
+    fun nothingIsLeftOfAStoppedDownload() {
+        late(Member.NEWS)
+        check()
+        slow = true
+        val one = fleet.installNow(Member.NEWS)
+        wait { ship(Member.NEWS).percent > 0 }
+        assertTrue(files.isNotEmpty())
+        fleet.stopAll()
+        one.finish()
+        assertEquals(emptyList<String>(), files)
+        assertTrue(sessions().isEmpty())
+    }
+
+    @Test
+    fun stoppingEverythingWhileAndroidAsks() {
+        late(Member.NEWS)
+        late(Member.EXPLORER)
+        check()
+        val all = fleet.installAll()
+        question(fleet.state.value.queue.first())
+        assertNull(fleet.stopAll())
+        all.finish()
+        assertTrue(sessions().isEmpty())
+        assertTrue(notices.isEmpty())
+        assertEquals(emptyList<Member>(), fleet.state.value.queue)
+        assertEquals(2, fleet.state.value.late.size)
+        // The whole series, again.
+        val again = fleet.installAll()
+        fleet.state.value.queue.forEach { settle(it) }
+        again.finish()
+        assertTrue(fleet.state.value.late.isEmpty())
+    }
+
+    @Test
+    fun takingOneOutOfTheQueue() {
+        late(Member.NEWS)
+        late(Member.EXPLORER)
+        check()
+        val all = fleet.installAll()
+        val (first, second) = fleet.state.value.queue
+        assertTrue(fleet.stop(second))
+        settle(first)
+        all.finish()
+        assertEquals("0.2.0", ship(first).installed)
+        assertEquals(listOf(second), fleet.state.value.late)
+    }
+
+    @Test
+    fun whatAndroidInstallsIsNotSaidToStop() {
+        late(Member.NEWS)
+        late(Member.EXPLORER)
+        check()
+        val all = fleet.installAll()
+        val (first, second) = fleet.state.value.queue
+        val id = question(first)
+        progress(id, .8f)
+        assertTrue("Android still waits", ship(first).stoppable)
+        progress(id, .9f) // The user agreed.
+        assertEquals(Step.INSTALLING, ship(first).step)
+        assertFalse(ship(first).stoppable)
+        assertFalse(fleet.stop(first))
+        assertEquals("the rest is stopped", first, fleet.stopAll())
+        pass(fleet.patience * 2)
+        assertTrue("no longer a question of patience", ship(first).given)
+        packages.installPackage(info(first, "0.2.0", 2))
+        fleet.answered(id, PackageInstaller.STATUS_SUCCESS, null)
+        all.finish()
+        assertEquals(listOf(second), fleet.state.value.late)
+    }
+
+    @Test
+    fun aPhoneThatNeverAnswersDoesNotBlock() {
+        late(Member.NEWS)
+        check()
+        val one = fleet.installNow(Member.NEWS)
+        wait { ship(Member.NEWS).given && sessions().any { given(it.sessionId) } }
+        pass(fleet.most + 1)
+        one.finish()
+        assertFalse(fleet.state.value.busy)
+        assertTrue(ship(Member.NEWS).message!!.startsWith("Android n’a pas dit"))
+    }
+
+    @Test
+    fun coreShowsItsStepsBeforeItCloses() {
+        late(Member.CORE)
+        check()
+        fleet.shown()
+        val seen = java.util.Collections.synchronizedList(mutableListOf<Step>())
+        // Without CHECKING: such a small file may be checked before anyone can look. ScreensTest shows that step.
+        fun steps() = seen.toList() - setOf(Step.NONE, Step.CHECKING)
+        scope.launch(Dispatchers.Unconfined) { fleet.state.collect { now -> now.ship(Member.CORE).step.let { if (it != seen.lastOrNull()) seen += it } } }
+        var one = fleet.installNow(Member.CORE)
+        wait { ship(Member.CORE).step == Step.INSTALLING && sessions().isNotEmpty() }
+        repeat(20) { pass(1); Thread.sleep(5) }
+        assertEquals(listOf(Step.QUEUED, Step.LOADING, Step.INSTALLING), steps())
+        assertTrue("time to read, and to stop", ship(Member.CORE).stoppable && sessions().none { given(it.sessionId) })
+        fleet.stopAll()
+        one.finish()
+        assertTrue(sessions().isEmpty())
+        assertNull(app.getSharedPreferences("fleet", 0).getString("leaving", null))
+        seen.clear()
+        one = fleet.installNow(Member.CORE)
+        wait { ship(Member.CORE).step == Step.INSTALLING && sessions().isNotEmpty() }
+        wait { pass(100); ship(Member.CORE).given }
+        // The file, already checked, is not downloaded twice.
+        assertEquals(listOf(Step.QUEUED, Step.INSTALLING), steps())
+        assertEquals("0.2.0", app.getSharedPreferences("fleet", 0).getString("leaving", null))
+        assertFalse(one.isCompleted)
+    }
+
+    @Test
+    fun coreSaysItIsBack() {
+        fun back(asked: Boolean) = Fleet(app, scope, store, Links(app, scope), app.notices).also {
+            app.getSharedPreferences("fleet", 0).edit().putString("leaving", "0.2.0").putBoolean("leaving-asked", asked).commit()
+            it.start()
+            it.returned()
+        }
+        assertNull("the update did not happen", back(true).state.value.renewed)
+        packages.installPackage(info(Member.CORE, "0.2.0", 2))
+        assertEquals("0.2.0", back(false).state.value.renewed)
+        assertTrue("in automatic mode, not a word", notices.isEmpty())
+        val here = back(true)
+        assertEquals("Sindry Core est à jour", notices.single().extras.getString("android.title"))
+        here.shown()
+        assertTrue(notices.isEmpty())
+        assertEquals("0.2.0", here.state.value.renewed)
+        here.forgetRenewed()
+        assertNull(here.state.value.renewed)
+        assertNull("told once", Fleet(app, scope, store, Links(app, scope), app.notices).also { it.start() }.state.value.renewed)
+    }
+
+    @Test
+    fun coreWaitsForWallpapersAndSaysIt() {
+        late(Member.WALLPAPERS)
+        late(Member.CORE)
+        check()
+        val all = fleet.installAll()
+        settle(Member.WALLPAPERS)
+        wait { ship(Member.CORE).step == Step.RESTING }
+        pass(fleet.rest)
+        settle(Member.CORE)
+        all.finish()
+        assertTrue(fleet.state.value.late.isEmpty())
     }
 
     @Test

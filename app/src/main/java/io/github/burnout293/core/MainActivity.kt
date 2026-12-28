@@ -53,7 +53,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
-        app.fleet.visible = true
+        app.fleet.shown()
         app.fleet.look()
         returns.value++
         val filter = IntentFilter(Intent.ACTION_PACKAGE_ADDED).apply {

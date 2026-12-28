@@ -63,7 +63,14 @@ class Runner(private val activity: MainActivity, private val app: CoreApp, priva
 
     fun confirm() = fleet.confirm()
 
-    fun give() = fleet.give()
+    fun stop(member: Member) {
+        if (!fleet.stop(member)) shell.say("${member.title} est déjà en train de s’installer.")
+    }
+
+    fun stopAll() {
+        val left = fleet.stopAll()
+        shell.say(if (left == null) "Tout est arrêté" else "${left.short} finit de s’installer, le reste est arrêté.")
+    }
 
     fun installAll() = allowed { fleet.installAll() }
 

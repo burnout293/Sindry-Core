@@ -23,6 +23,9 @@ l’apparence, il faut une version de l’appli qui suit [le contrat](docs/CONTR
 
 - La première mise à jour d’une appli par Core demande une confirmation. Ensuite, à partir d’Android 12, Android peut
   la laisser passer sans rien demander ; avant, il demande toujours ([détails et sources](docs/INSTALLATION-ANDROID.md)).
+- Une mise à jour s’arrête à tout moment, seule ou avec toute la série, tant qu’Android n’a pas commencé à l’installer.
+  Une demande d’Android sans réponse laisse la place à la suite au bout de 3 minutes, et peut être relancée.
+- Quand Core se met à jour elle-même, Android la ferme. Il ne garantit pas de la rouvrir : une notification y ramène.
 - En automatique, Core installe écran éteint, et seulement les applis qui savent dire qu’elles ne font rien d’important.
   Les autres sont annoncées.
 - Pour chercher les versions, Core interroge GitHub une fois par jour, sans rien envoyer sur toi ni sur ton téléphone.

@@ -60,13 +60,18 @@ fun AppPage(member: Member, runner: Runner) {
                     }
                 }
                 Step.WAITING -> {
-                    Text("Android attend ta confirmation.", Modifier.padding(bottom = 12.dp), style = Type.body)
+                    Text("Android attend ta réponse pour installer cette version." + if (member == Member.CORE) " $CLOSING" else "", Modifier.padding(bottom = 12.dp), style = Type.body)
                     Flow {
-                        PillButton("Confirmer", main = true) { runner.confirm() }
-                        PillButton("Annuler") { runner.give() }
+                        PillButton("Répondre", main = true) { runner.confirm() }
+                        PillButton(if (now.queue.size > 1) "Passer" else "Annuler") { runner.stop(member) }
                     }
                 }
-                else -> Text(now.words(member), Modifier.heightIn(min = 46.dp).padding(vertical = 12.dp), style = Type.strong)
+                else -> {
+                    Text(now.words(member), Modifier.padding(top = 4.dp, bottom = 8.dp), style = Type.strong)
+                    Advance(ship, Modifier.padding(bottom = 14.dp))
+                    if (member == Member.CORE && ship.step == Step.INSTALLING) Hint(CLOSING, Modifier.padding(bottom = 12.dp))
+                    if (ship.stoppable) PillButton("Arrêter", glyph = R.drawable.g_x) { runner.stop(member) } else Hint("Android installe : ça ne peut plus s’arrêter.")
+                }
             }
             if (ship.installed != null) ActionLine(R.drawable.g_info, "Propriétés Android", "Autorisations, stockage, notifications, désinstaller") { runner.properties(member) }
             Section("Nouveautés", modifier = Modifier.padding(top = 12.dp)) {

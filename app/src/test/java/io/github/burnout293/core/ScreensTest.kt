@@ -22,11 +22,16 @@ import io.github.burnout293.core.data.LookStyle
 import io.github.burnout293.core.data.Member
 import io.github.burnout293.core.data.UpdateMode
 import io.github.burnout293.core.link.Crashes
+import io.github.burnout293.core.update.Fleet
+import io.github.burnout293.core.update.FleetState
+import io.github.burnout293.core.update.Step
 import io.github.burnout293.core.ui.Part
 import io.github.burnout293.core.ui.Topic
 import io.github.burnout293.core.ui.find
 import io.github.burnout293.core.ui.promised
 import java.io.File
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -112,6 +117,80 @@ class ScreensTest {
         screen.onNodeWithText("Avant.").performScrollTo().assertIsDisplayed()
         screen.onNodeWithContentDescription("Retour").performClick()
         screen.onNodeWithText("2 nouvelles versions").assertIsDisplayed()
+    }
+
+    /** Puts the fleet in a state that only Android can give. */
+    private fun during(member: Member, step: Step, queue: List<Member> = listOf(member), percent: Int = 0, given: Boolean = false) {
+        val flow = Fleet::class.java.getDeclaredField("_state").apply { isAccessible = true }.get(app.fleet)
+        @Suppress("UNCHECKED_CAST")
+        (flow as MutableStateFlow<FleetState>).update { now ->
+            val ships = now.ships.mapValues { (one, ship) ->
+                if (one == member) ship.copy(step = step, percent = percent, given = given) else ship.copy(step = if (one in queue) Step.QUEUED else Step.NONE)
+            }
+            now.copy(ships = ships, queue = queue)
+        }
+        screen.waitForIdle()
+    }
+
+    @Test
+    fun aSeriesSaysWhereItIs() {
+        open()
+        val queue = listOf(Member.NEWS, Member.WALLPAPERS, Member.CORE)
+        during(Member.NEWS, Step.LOADING, queue, percent = 42)
+        screen.onNodeWithText("Téléchargement, 42 %").assertIsDisplayed()
+        screen.onNodeWithText("Dans la file, après News").assertIsDisplayed()
+        screen.onNodeWithText("Tout arrêter").assertIsDisplayed()
+        screen.onNodeWithContentDescription("Arrêter Sindry Wallpapers").assertIsDisplayed()
+        shot("13-serie")
+        during(Member.NEWS, Step.CHECKING, queue)
+        screen.onNodeWithText("Contrôle du fichier").assertIsDisplayed()
+        during(Member.NEWS, Step.WAITING, queue)
+        screen.onNodeWithText("Répondre").assertIsDisplayed()
+        shot("14-question")
+        touch("Passer")
+        assertEquals(Step.NONE, app.fleet.state.value.ship(Member.NEWS).step)
+        during(Member.NEWS, Step.WAITING, queue)
+        touch("Tout arrêter")
+        screen.waitForIdle()
+        assertTrue(!app.fleet.state.value.busy)
+        screen.onNodeWithText("Tout mettre à jour (11 Mo)").assertIsDisplayed()
+    }
+
+    @Test
+    fun coreSaysThatItCloses() {
+        open()
+        during(Member.CORE, Step.INSTALLING)
+        screen.onNodeWithText("Core s’installe").assertIsDisplayed()
+        screen.onNodeWithText("Arrêter").assertIsDisplayed()
+        during(Member.CORE, Step.INSTALLING, given = true)
+        screen.onNodeWithText("Android installe : ça ne peut plus s’arrêter.").assertIsDisplayed()
+        assertTrue(screen.onAllNodesWithText("Arrêter").fetchSemanticsNodes().isEmpty())
+        shot("15-core")
+        screen.onAllNodesWithText("Sindry Core")[1].performClick()
+        screen.waitForIdle()
+        shot("16-core-fiche")
+    }
+
+    @Test
+    fun coreSaysThatItIsBack() {
+        app.getSharedPreferences("fleet", 0).edit().putString("leaving", BuildConfig.VERSION_NAME).commit()
+        shadowOf(app.packageManager).getInternalMutablePackageInfo(app.packageName).versionName = BuildConfig.VERSION_NAME
+        open()
+        screen.onNodeWithText("Sindry Core est à jour, version ${BuildConfig.VERSION_NAME}").assertIsDisplayed()
+        shot("17-core-revenue")
+        screen.onNodeWithContentDescription("Fermer ce message").performClick()
+        screen.waitForIdle()
+        assertTrue(app.fleet.state.value.renewed == null)
+    }
+
+    @Test
+    fun aSeriesFitsWithLargeText() {
+        RuntimeEnvironment.setFontScale(2f)
+        open()
+        during(Member.NEWS, Step.WAITING, listOf(Member.NEWS, Member.WALLPAPERS))
+        shot("18-question-grand-texte")
+        screen.onNodeWithText("Passer").performScrollTo().assertIsDisplayed()
+        screen.onNodeWithText("Tout arrêter").performScrollTo().assertIsDisplayed()
     }
 
     @Test

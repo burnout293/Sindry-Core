@@ -43,11 +43,12 @@ fun FleetState.words(member: Member): String {
     val ship = ship(member)
     val next = next(member)
     return when (ship.step) {
-        Step.QUEUED -> "En attente"
+        Step.QUEUED -> before(member)?.let { "Dans la file, après ${it.short}" } ?: "Dans la file"
+        Step.RESTING -> "Laisse Wallpapers remettre ton fond d’écran"
         Step.LOADING -> "Téléchargement, ${ship.percent} %"
-        Step.CHECKING -> "Vérification du fichier"
-        Step.WAITING -> "Attend ta confirmation"
-        Step.INSTALLING -> "Installation en cours"
+        Step.CHECKING -> "Contrôle du fichier"
+        Step.WAITING -> "Android attend ta réponse"
+        Step.INSTALLING -> if (member != Member.CORE) "Installation en cours" else if (ship.given) "Installation en cours, Core va se fermer" else "Prête, Core va se fermer pour s’installer"
         Step.NONE -> ship.message ?: when {
             ship.installed == null -> if (next == null) "Pas encore disponible" else "Pas installée"
             next != null -> "Nouvelle version ${next.first.version}"
@@ -94,6 +95,9 @@ fun AppsPage(runner: Runner) {
             GlyphButton(R.drawable.g_settings, "Réglages") { shell.go(Screen.Settings) }
         }
         Column(Modifier.padding(horizontal = 18.dp)) {
+            if (now.renewed != null) RenewedCard(now.renewed!!) { app.fleet.forgetRenewed() }
+            val asked = now.waiting
+            if (asked != null) QuestionCard(asked, now, runner) else if (now.ship(Member.CORE).step == Step.INSTALLING) LeavingCard()
             val title = when {
                 now.busy -> "Mise à jour en cours"
                 now.checking -> "Recherche en cours…"
@@ -106,6 +110,11 @@ fun AppsPage(runner: Runner) {
             val detail = now.problem ?: if (now.checked == 0L) "Touche la flèche ronde pour chercher les versions." else now.last()
             Text(detail, Modifier.padding(top = 2.dp, bottom = 14.dp), style = Type.small, color = look.dim)
             if (late.isNotEmpty() && !now.busy) PillButton("Tout mettre à jour (${mega(late.sumOf { now.next(it)!!.second.size })})", Modifier.padding(bottom = 18.dp), R.drawable.g_download, main = true) { runner.installAll() }
+            if (now.busy) {
+                val stoppable = now.queue.count { now.ship(it).stoppable }
+                if (stoppable > 0) PillButton(if (now.queue.size > 1) "Tout arrêter" else "Arrêter", Modifier.padding(bottom = 18.dp), R.drawable.g_x) { runner.stopAll() }
+                else Hint("Android installe : ça ne peut plus s’arrêter.", Modifier.padding(bottom = 18.dp))
+            }
             Member.entries.forEach { member ->
                 HorizontalDivider(color = look.rule)
                 Line(member, now, runner)
@@ -130,11 +139,13 @@ private fun Line(member: Member, now: FleetState, runner: Runner) {
                 Text(member.title, style = Type.body)
                 val quiet = ship.step == Step.NONE && ship.message == null && (next == null || ship.installed == null)
                 Text(now.words(member), style = Type.small, color = if (quiet) look.dim else Color.White)
+                Advance(ship, Modifier.padding(top = 6.dp))
             }
         }
         val round = Modifier.background(look.card, CircleShape)
         when {
-            ship.step == Step.WAITING -> GlyphButton(R.drawable.g_external_link, "Confirmer l’installation de ${member.title}", round) { runner.confirm() }
+            ship.step == Step.WAITING -> GlyphButton(R.drawable.g_external_link, "Répondre pour ${member.title}", round) { runner.confirm() }
+            ship.stoppable -> GlyphButton(R.drawable.g_x, "Arrêter ${member.title}", round) { runner.stop(member) }
             ship.step != Step.NONE -> Unit
             next != null -> GlyphButton(R.drawable.g_download, "${if (ship.installed == null) "Installer" else "Mettre à jour"} ${member.title}", round) { runner.install(member) }
             ship.installed != null && member != Member.CORE -> GlyphButton(R.drawable.g_external_link, "Ouvrir ${member.title}", round) { runner.open(member) }
