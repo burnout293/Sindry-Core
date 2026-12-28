@@ -18,6 +18,7 @@ import io.github.burnout293.core.data.Store
 import io.github.burnout293.core.data.UpdateMode
 import io.github.burnout293.core.link.AppLink
 import io.github.burnout293.core.tiles.UpdateTile
+import io.github.burnout293.core.ui.words
 import io.github.burnout293.core.update.Fleet
 import io.github.burnout293.core.update.Release
 import io.github.burnout293.core.update.Step
@@ -86,6 +87,7 @@ class FleetTest {
     private val bytes = ByteArray(40_000) { (it % 251).toByte() }
     private var code = 200
     private var cut = false
+    private var missing: Member? = null
     @Volatile private var slow = false
     private lateinit var store: Store
     private lateinit var fleet: Fleet
@@ -101,7 +103,7 @@ class FleetTest {
                 exchange.responseHeaders.add("Location", "https://objects.example.org/moved") // As GitHub does, the file is kept elsewhere.
                 exchange.sendResponseHeaders(302, -1)
             } else {
-                exchange.sendResponseHeaders(code, body.size.toLong())
+                exchange.sendResponseHeaders(if (api && missing?.let { "/${it.repository}/" in path } == true) 404 else code, body.size.toLong())
                 if (!api && slow) for (from in body.indices step 1000) {
                     if (runCatching { exchange.responseBody.write(body, from, 1000).also { exchange.responseBody.flush() } }.isFailure) break
                     if (slow) Thread.sleep(20)
@@ -270,6 +272,38 @@ class FleetTest {
         settle(Member.EXPLORER)
         one.finish()
         assertEquals("0.2.0", ship(Member.EXPLORER).installed)
+    }
+
+    @Test
+    fun theIconPackIsInstalledThenUpdatedLikeTheOthers() {
+        assertEquals(listOf("icon-pack", "Icon Pack", "Sindry Icon Pack"), Member.ICON_PACK.run { listOf(id, short, title) })
+        assertEquals("the names of the others stay", listOf("launcher", "wallpapers", "news", "explorer", "icon-pack", "core"), Member.entries.map { it.id })
+        // Nothing online yet: GitHub answers 404, which is not a problem to show.
+        missing = Member.ICON_PACK
+        check()
+        assertNull(fleet.state.value.problem)
+        assertEquals("Pas encore disponible", fleet.state.value.words(Member.ICON_PACK))
+        packages.installPackage(info(Member.ICON_PACK, "0.1.0", 1))
+        check()
+        assertEquals("Version 0.1.0", fleet.state.value.words(Member.ICON_PACK))
+        packages.removePackage(Member.ICON_PACK.pkg)
+        missing = null
+        online[Member.ICON_PACK] = listOf(Online("0.2.0", listOf("sindry-icon-pack-0.2.0.apk")))
+        archive("sindry-icon-pack-0.2.0.apk", info(Member.ICON_PACK, "0.2.0", 2))
+        check()
+        assertEquals("offered, never pushed", emptyList<Member>(), fleet.state.value.late)
+        assertEquals("Pas installée", fleet.state.value.words(Member.ICON_PACK))
+        val one = fleet.installNow(Member.ICON_PACK)
+        settle(Member.ICON_PACK)
+        one.finish()
+        assertEquals("0.2.0", ship(Member.ICON_PACK).installed)
+        late(Member.ICON_PACK)
+        late(Member.WALLPAPERS)
+        late(Member.CORE)
+        check()
+        fleet.installAll()
+        assertEquals(listOf(Member.ICON_PACK, Member.WALLPAPERS, Member.CORE), fleet.state.value.queue)
+        fleet.stopAll()
     }
 
     @Test

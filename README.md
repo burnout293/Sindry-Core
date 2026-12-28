@@ -1,6 +1,6 @@
 # Sindry Core
 
-L’appli Android qui réunit les autres applis Sindry : Launcher, Wallpapers, News et Explorer.
+L’appli Android qui réunit les autres applis Sindry : Launcher, Wallpapers, News, Explorer et Icon Pack.
 Usage personnel, sans compte ni publicité.
 
 ## Ce qu’elle fait

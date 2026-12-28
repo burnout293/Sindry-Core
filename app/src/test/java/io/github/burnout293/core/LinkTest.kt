@@ -203,6 +203,12 @@ class LinkTest {
     fun oneFileForAll() {
         val backup = Backup(mapOf(Member.NEWS to Backup.Part("0.4.1", "{\"texte\":\"é \\\"\"}"), Member.CORE to Backup.Part("0.1.0", "{}")))
         assertEquals(backup, Backup.read(backup.toJson(LocalDate.of(2026, 12, 27))))
+        // Made before the icon pack came: the rest is still there, and nothing is invented for it.
+        assertFalse(Member.ICON_PACK in Backup.read(backup.toJson(LocalDate.of(2026, 12, 27)))!!.parts)
+        // An app that this version of Core does not know is passed over.
+        val later = Backup(mapOf(Member.NEWS to Backup.Part("0.4.1", "{}"), Member.ICON_PACK to Backup.Part("0.1.0", "{\"a\":1}"))).toJson(LocalDate.of(2026, 12, 28))
+        assertEquals("{\"a\":1}", Backup.read(later)!!.parts.getValue(Member.ICON_PACK).settings)
+        assertEquals(setOf(Member.NEWS), Backup.read(later.replace("icon-pack", "appli-future"))!!.parts.keys)
         assertNull(Backup.read("{}"))
         assertNull(Backup.read("texte"))
         assertNull(Backup.read("{\"format\":\"sindry\",\"version\":2,\"apps\":{}}"))

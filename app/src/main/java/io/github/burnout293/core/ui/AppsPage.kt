@@ -52,8 +52,8 @@ fun FleetState.words(member: Member): String {
         Step.NONE -> ship.message ?: when {
             ship.installed == null -> if (next == null) "Pas encore disponible" else "Pas installée"
             next != null -> "Nouvelle version ${next.first.version}"
-            // Nothing was ever read: "up to date" would be a guess.
-            checked == 0L -> "Version ${ship.installed}"
+            // Nothing was ever read, or nothing is online: "up to date" would be a guess.
+            checked == 0L || ship.releases.isEmpty() -> "Version ${ship.installed}"
             else -> "À jour · ${ship.installed}"
         }
     }

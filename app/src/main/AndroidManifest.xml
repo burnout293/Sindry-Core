@@ -16,6 +16,7 @@
         <package android:name="io.github.burnout293.wallpapers" />
         <package android:name="io.github.burnout293.news" />
         <package android:name="io.github.burnout293.explorer" />
+        <package android:name="io.github.burnout293.iconpack" />
     </queries>
 
     <application

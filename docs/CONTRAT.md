@@ -64,9 +64,12 @@ Fournisseur `io.github.burnout293.core.hub`, méthode `call()`. Core absente : l
 | Launcher | `export` et `restore` existent (`ConfigStore`). Édition légère : même contrat |
 | News | `export` et `restore` existent (`Store`), sans la clé d'IA |
 | Wallpapers | `GuardWork` continue sous le relais (`MY_PACKAGE_REPLACED`). Core l'installe après les autres et attend 12 s avant sa propre mise à jour. Pas de sauvegarde trouvée dans le code : réglages, favoris et playlists ; pas les vidéos |
+| Icon Pack | parle le contrat dès sa première version. Identifiant `icon-pack`, paquet `io.github.burnout293.iconpack` |
 | Explorer | pas de sauvegarde trouvée dans le code : accueil, raccourcis, préférences ; pas les mots de passe ni les comptes |
 
 ## Le fichier de sauvegarde
+
+Une appli absente du fichier est laissée comme elle est. Une appli que Core ne connaît pas est ignorée.
 
 ```json
 {"format":"sindry","version":1,"date":"2026-12-27","apps":{"launcher":{"version":"0.3.0","settings":"…"}}}
