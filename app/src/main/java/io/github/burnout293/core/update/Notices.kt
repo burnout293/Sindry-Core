@@ -18,8 +18,8 @@ class Notices(private val context: Context) {
 
     fun versions(count: Int, text: String) = show(VERSIONS, if (count > 1) "$count nouvelles versions" else "1 nouvelle version", text, null)
 
-    /** In sight: the others wait behind it. */
-    fun confirm(member: Member) = show(CONFIRM, "${member.title} est prête", "Android attend ta réponse. Touche ici pour confirmer l’installation.", MainActivity.CONFIRM, high = true)
+    /** [high]: in sight, over what is on screen. Otherwise only in the panel. */
+    fun confirm(member: Member, high: Boolean) = show(CONFIRM, "${member.title} est prête", "Android attend ta réponse. Touche ici pour confirmer l’installation.", MainActivity.CONFIRM, high)
 
     fun missed(members: List<Member>) = show(CONFIRM, "Android n’a pas eu ta réponse", "Pas installé : ${members.joinToString { it.short }}. Touche ici pour relancer.", null)
 

@@ -20,6 +20,7 @@ import io.github.burnout293.core.link.AppLink
 import io.github.burnout293.core.tiles.UpdateTile
 import io.github.burnout293.core.ui.words
 import io.github.burnout293.core.update.Fleet
+import io.github.burnout293.core.update.Notices
 import io.github.burnout293.core.update.Release
 import io.github.burnout293.core.update.Step
 import java.io.File
@@ -420,6 +421,7 @@ class FleetTest {
         fleet.answered(session().sessionId, PackageInstaller.STATUS_PENDING_USER_ACTION, Intent("confirm"))
         assertNull(shadowOf(app).nextStartedActivity)
         assertEquals("Sindry News est prête", notices.single().extras.getString("android.title"))
+        assertEquals("in sight", Notices.ANSWER, notices.single().channelId)
     }
 
     @Test
@@ -678,6 +680,62 @@ class FleetTest {
         again.finish()
         assertEquals("0.2.0", ship(first).installed)
         assertNull(ship(first).message)
+    }
+
+    @Test
+    fun leavingWithAQuestionLeavesANotification() {
+        late(Member.NEWS)
+        check()
+        fun titles() = notices.map { it.extras.getString("android.title") }
+        fun leave() {
+            fleet.hidden()
+            assertEquals(listOf("Sindry News est prête"), titles())
+            assertEquals("not over the page of Android", Notices.CHANNEL, notices.single().channelId)
+        }
+        fleet.shown()
+        fleet.hidden()
+        assertTrue("nothing was asked", notices.isEmpty())
+        /** Android removes a session it has answered. */
+        fun refuse(id: Int) {
+            fleet.answered(id, PackageInstaller.STATUS_FAILURE_ABORTED, null)
+            app.packageManager.packageInstaller.abandonSession(id)
+        }
+        fleet.shown()
+        var one = fleet.installNow(Member.NEWS)
+        var id = question(Member.NEWS)
+        assertTrue("the page of Android is there", notices.isEmpty())
+        leave()
+        fleet.shown()
+        assertTrue("back", notices.isEmpty())
+        leave()
+        progress(id, .9f)
+        assertTrue("the user agreed", notices.isEmpty())
+        fleet.shown()
+        fleet.hidden()
+        assertTrue("nothing left to answer", notices.isEmpty())
+        refuse(id)
+        one.finish()
+        fleet.shown()
+        one = fleet.installNow(Member.NEWS)
+        id = question(Member.NEWS)
+        leave()
+        refuse(id)
+        one.finish()
+        assertTrue("the user refused", notices.isEmpty())
+        fleet.shown()
+        one = fleet.installNow(Member.NEWS)
+        question(Member.NEWS)
+        leave()
+        fleet.stopAll()
+        one.finish()
+        assertTrue("stopped", notices.isEmpty())
+        fleet.shown()
+        one = fleet.installNow(Member.NEWS)
+        question(Member.NEWS)
+        leave()
+        pass(fleet.patience + 1)
+        one.finish()
+        assertEquals("too late", listOf("Android n’a pas eu ta réponse"), titles())
     }
 
     @Test

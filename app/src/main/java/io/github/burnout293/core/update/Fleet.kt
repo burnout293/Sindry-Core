@@ -185,6 +185,17 @@ class Fleet(
         visible = true
         notes.edit { remove("leaving") }
         notices.forgetRenewed()
+        notices.forgetConfirm()
+    }
+
+    /**
+     * No screen of Core is left. A question of Android that waits stays within reach, but not in sight: on some phones its
+     * page covers the whole screen, and the user may be answering it right now.
+     */
+    fun hidden() {
+        visible = false
+        val now = pending?.takeIf { it.question != null } ?: return
+        if (!accepted(now)) notices.confirm(now.member, high = false)
     }
 
     fun forgetRenewed() = _state.update { it.copy(renewed = null) }
@@ -565,7 +576,7 @@ class Fleet(
         change(now.member) { it.copy(step = Step.WAITING, given = false) }
         limit(now, patience, UNANSWERED)
         // Android stops an app in the background from opening a page: a notification leads there.
-        if (visible) confirm() else notices.confirm(now.member)
+        if (visible) confirm() else notices.confirm(now.member, high = true)
     }
 
     private fun limit(now: Pending, time: Long, end: Int) {

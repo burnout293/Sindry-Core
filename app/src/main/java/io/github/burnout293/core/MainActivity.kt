@@ -68,7 +68,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onStop() {
-        app.fleet.visible = false
+        app.fleet.hidden()
         unregisterReceiver(packages)
         super.onStop()
     }
